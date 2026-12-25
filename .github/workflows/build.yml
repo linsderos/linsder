@@ -82,13 +82,18 @@ jobs:
             .stage
             .stage-apks.txt
             .stage-native.stamp
-          key: native-${{ matrix.name }}-${{ hashFiles('build/versions.env', 'build/build-native.sh', 'tools/js8decode/**') }}
+            .sources.tar.xz
+          key: native2-${{ matrix.name }}-${{ hashFiles('build/versions.env', 'build/build-native.sh', 'tools/js8decode/**') }}
       - name: Build
         run: |
           . ./build/versions.env
           docker run --rm --platform ${{ matrix.platform }} -v "$PWD":/work -w /work \
             -e LINSDER_VERSION "alpine:${ALPINE_VER}" sh build/build-in-alpine.sh
           sudo chown -R "$(id -u):$(id -g)" dist .stage .stage-* .cache || true
+      # Kept together with the programs, so that every release has the sources they were made from.
+      - name: Pack the sources of the compiled programs
+        if: always() && matrix.name == 'pc-x86_64' && steps.native.outputs.cache-hit != 'true' && hashFiles('.stage-native.stamp') != ''
+        run: sh build/pack-sources.sh
       # Saved even if a later step fails, so that a retry does not compile again.
       - name: Keep the compiled programs
         if: always() && steps.native.outputs.cache-hit != 'true' && hashFiles('.stage-native.stamp') != ''
@@ -98,10 +103,11 @@ jobs:
             .stage
             .stage-apks.txt
             .stage-native.stamp
+            .sources.tar.xz
           key: ${{ steps.native.outputs.cache-primary-key }}
-      - name: Pack the sources of the compiled programs
-        if: matrix.name == 'pc-x86_64' && steps.native.outputs.cache-hit != 'true'
-        run: sh build/pack-sources.sh
+      - name: Add the sources
+        if: matrix.name == 'pc-x86_64'
+        run: cp .sources.tar.xz "dist/linsder-$LINSDER_VERSION-sources.tar.xz"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}

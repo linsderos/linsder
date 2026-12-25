@@ -155,6 +155,61 @@ func TestSleepAndWakeByAlarm(t *testing.T) {
 }
 
 // Without a confirmed alarm nothing may go to sleep that was supposed to wake again.
+// A netbook slept through its alarm and had to be started by hand two hours later.
+func TestMissedAlarmTriesLighterSleep(t *testing.T) {
+	f := newFake(t)
+	f.put("sys/power/mem_sleep", "s2idle [deep]")
+	f.put("power/history.json", `{"events":[{"action":"sleep","why":"user","off":"2026-12-25T10:12:19Z","wake":"2026-12-25T10:14:19Z","back":"2026-12-25T11:50:08Z","by":"person"}],"proven":{}}`)
+	f.s.saved = saved{} // as after a fresh start of the program
+	f.s.load()
+	r := f.s.Report()
+	if !r.Missed["sleep"] || !r.Light || !r.Events[0].Missed {
+		t.Fatalf("the missed alarm was not noticed: %+v", r)
+	}
+	// The timetable must not send it to sleep again.
+	f.cfg.ScheduleOn, f.cfg.SleepAt, f.cfg.WakeAt, f.cfg.OnlyOnBattery = true, "14:00", "20:00", false
+	f.now = f.now.Add(time.Hour)
+	f.s.decide()
+	if r := f.s.Report(); r.Plan != nil || !strings.Contains(r.Waiting, "did not wake") {
+		t.Fatalf("plan %+v, waiting %q", r.Plan, r.Waiting)
+	}
+	// A try by hand uses the lighter mode. When its alarm works, everything is allowed again.
+	f.put("sys/class/rtc/rtc0/since_epoch", strconv.FormatInt(f.now.Unix(), 10))
+	if _, err := f.s.Schedule("sleep", f.now, f.now.Add(2*time.Minute), "user"); err != nil {
+		t.Fatal(err)
+	}
+	f.onRun = func(n string) {
+		if n == "sync" {
+			f.now = f.now.Add(2*time.Minute + 3*time.Second)
+		}
+	}
+	f.s.fire()
+	if got := f.get("sys/power/mem_sleep"); got != "s2idle" {
+		t.Errorf("sleep mode %q", got)
+	}
+	r = f.s.Report()
+	if last := r.Events[len(r.Events)-1]; last.By != "alarm" || !last.Light || r.Missed["sleep"] || !r.Proven["sleep"] || !r.Light {
+		t.Errorf("after a good try: %+v missed %v proven %v light %v", last, r.Missed, r.Proven, r.Light)
+	}
+}
+
+// Somebody who opens the lid before the alarm says nothing about the alarm.
+func TestEarlyWakeIsNoMissedAlarm(t *testing.T) {
+	f := newFake(t)
+	if _, err := f.s.Schedule("sleep", f.now, f.now.Add(2*time.Hour), "user"); err != nil {
+		t.Fatal(err)
+	}
+	f.onRun = func(n string) {
+		if n == "sync" {
+			f.now = f.now.Add(20 * time.Minute)
+		}
+	}
+	f.s.fire()
+	if r := f.s.Report(); r.Missed["sleep"] || r.Light || r.Events[0].By != "person" {
+		t.Errorf("%+v", r.Events)
+	}
+}
+
 func TestNoAlarmNoSleep(t *testing.T) {
 	f := newFake(t)
 	_, _ = f.s.Schedule("sleep", f.now, f.now.Add(time.Hour), "user")

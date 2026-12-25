@@ -69,7 +69,8 @@ function drawPick() {
   const notes = [];
   if (pick.action === "shutdown" && wake === null) notes.push("Someone then has to press the power button to start it again.");
   if (pick.action === "sleep" && wake === null) notes.push("It then sleeps until someone opens it or presses a key.");
-  if (R && wake !== null && !R.proven[pick.action]) notes.push(`The alarm has not yet been seen to wake this computer from ${pick.action === "sleep" ? "sleep" : "a full shutdown"}. Make the first try while someone is near it.`);
+  if (R && wake !== null && R.missed[pick.action]) notes.push(pick.action === "sleep" ? (R.light ? "Last time the alarm did not wake this computer. The next try uses a lighter sleep, which needs more power. " : "Last time the alarm did not wake this computer. ") + "Stay near it, and choose 2 minutes. The timetable waits until this has worked." : "Last time the alarm did not start this computer. Do not rely on it.");
+  else if (R && wake !== null && !R.proven[pick.action]) notes.push(`The alarm has not yet been seen to wake this computer from ${pick.action === "sleep" ? "sleep" : "a full shutdown"}. Make the first try while someone is near it.`);
   if (R && R.busy) notes.push(R.busy + ". This would cut it off.");
   if (pick.wake === "pass" && R && R.next_pass && pick.action !== "reboot") notes.push("Wakes 4 minutes before " + R.next_pass.name + " rises.");
   fill(box.say, h("p", null, h("strong", null, !ok ? "Choose a time" : NAME[pick.action] + (at - now() < 6e4 ? " now" : " " + stamp(at)) + (pick.action === "reboot" ? "" : wake === null ? ", no wake-up" : ", wake " + stamp(wake) + ` (${span((wake - at) / 1000)} off)`))), notes.map((t) => h("p", { class: "muted small" }, t)));
@@ -106,7 +107,7 @@ function drawUsage() {
 function drawEvents() {
   const by = { alarm: ["good", "Alarm"], person: ["none", "By hand"], restart: ["good", "Restarted"], demo: ["none", "Demo"] };
   fill(box.events, R.events.length ? h("div", { class: "table-wrap" }, h("table", { class: "data-table compact" }, h("thead", null, h("tr", null, ["What", "Off", "Back", "Woken by", "Battery used"].map((t) => h("th", null, t)))),
-    h("tbody", null, [...R.events].reverse().map((e) => h("tr", null, h("td", { class: "call-cell" }, NAME[e.action]), h("td", { class: "time-cell" }, stamp(e.off)), h("td", { class: "time-cell" }, e.back ? stamp(e.back) : "–"), h("td", null, e.error ? tag("bad", e.error) : e.by ? tag(...(by[e.by] || by.person)) : "–"), h("td", { class: "num" }, e.used_wh ? num(e.used_wh, 1) + " Wh" : "–")))))) : empty("No sleep, shutdown or restart yet."));
+    h("tbody", null, [...R.events].reverse().map((e) => h("tr", null, h("td", { class: "call-cell" }, NAME[e.action]), h("td", { class: "time-cell" }, stamp(e.off)), h("td", { class: "time-cell" }, e.back ? stamp(e.back) : "–"), h("td", null, e.error ? tag("bad", e.error) : e.missed ? tag("bad", "By hand, alarm failed") : e.by ? tag(...(by[e.by] || by.person)) : "–"), h("td", { class: "num" }, e.used_wh ? num(e.used_wh, 1) + " Wh" : "–")))))) : empty("No sleep, shutdown or restart yet."));
 }
 function draw() { if (S.view !== "power" || !root) return; drawNow(); drawPlan(); drawPick(); if (R) { drawHistory(); drawUsage(); drawEvents(); } }
 

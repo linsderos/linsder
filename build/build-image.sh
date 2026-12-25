@@ -92,6 +92,7 @@ check_tree() {
 	if [ "$flavor" = lts ]; then
 		grep -q 'firmware/.*iwlwifi-' "$list" || missing="$missing firmware:iwlwifi"
 	fi
+	[ "$ARCH" != x86 ] || ! grep -q 'firmware/nvidia/ad1' "$list" || fail "the firmware list for 32-bit PCs was not used"
 	echo "==> Network firmware files: $(grep -c 'firmware/.*\.' "$list")"
 	# The Raspberry Pi kernel leaves out drivers for cards that do not fit into a Pi.
 	if [ "$flavor" = lts ]; then
@@ -142,8 +143,21 @@ for target in $TARGETS; do
 	tree="$(ls -d "$made"/image-*-"$ARCH-$profile" | head -n1)"
 	check_tree "$tree" "$flavor"
 	[ "$target" != pc ] || add_settings_partition "$WORK/dist/$out"
-	# Which package versions are inside, for bug reports and for the offer of sources.
-	(cd "$tree/apks/$ARCH" && ls -- *.apk | sed 's/\.apk$//') > "$WORK/dist/${out%%.i*}.packages.txt"
+	# Which package versions are inside, for bug reports and for the offer of sources. The kernel,
+	# its firmware and the boot files are not in the package folder, so Alpine's index names them.
+	{
+		(cd "$tree/apks/$ARCH" && ls -- *.apk | sed 's/\.apk$//')
+		for p in "linux-$flavor" linux-firmware wireless-regdb intel-ucode amd-ucode syslinux grub-efi \
+			raspberrypi-bootloader u-boot; do
+			case "$target:$p" in
+				pc:raspberrypi*|pc:u-boot|rpi:*ucode|rpi:syslinux|rpi:grub*|rpi:u-boot) continue ;;
+				boards:*ucode|boards:syslinux|boards:raspberrypi*) continue ;;
+			esac
+			apk --no-cache search -x "$p"
+		done
+	} | sort -u > "$WORK/dist/${out%%.i*}.packages.txt"
+	kver="$(unsquashfs -l "$tree/boot/modloop-$flavor" | sed -n 's|.*/modules/\([0-9][^/]*\)-[0-9]*-'"$flavor"'$|\1|p' | head -n1)"
+	grep -q "^linux-$flavor-$kver-" "$WORK/dist/${out%%.i*}.packages.txt" || fail "the package list names another kernel than $kver"
 done
 
 ls -lh "$WORK/dist"

@@ -3,9 +3,9 @@
 #   linsder_rpi     Raspberry Pi 3, 4, 5, Zero 2 W          -> .img.gz
 #   linsder_boards  other 64-bit ARM boards, UEFI or U-Boot -> .img.gz
 
-# Firmware for network cards. Alpine's update-kernel then keeps only the files that the
-# kernel's drivers can ask for. Graphics and sound firmware is left out: a headless radio
-# station works without it and the download stays small.
+# Firmware for network cards. Alpine's update-kernel adds the rest of linux-firmware by itself and
+# keeps the files that the kernel's drivers can ask for. Graphics firmware is among them, and some
+# cards show no picture without it. The first password appears on the screen, so it stays.
 LINSDER_FIRMWARE="ath10k ath11k ath12k ath6k ath9k_htc bnx2 bnx2x brcm cypress e100 intel libertas
 	mediatek mrvl mwl8k mwlwifi other qca rsi rtl_nic rtlwifi rtw88 rtw89 ti-connectivity tigon"
 
@@ -45,6 +45,8 @@ linsder_common() {
 }
 
 build_linsderkernel() {
+	# No 32-bit PC has an NVIDIA card from 2018 or later, and their firmware would double the image.
+	[ "$ARCH" != x86 ] || export MKSQUASHFS_OPTS="-wildcards -ef /work/os/profile/no-firmware-x86.txt"
 	build_kernel "$1" "$2" "$3" $LINSDER_KERNEL_PKGS
 }
 

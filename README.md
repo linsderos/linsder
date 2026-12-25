@@ -34,7 +34,7 @@ The console has more to offer:
 - **Sky:** sun, moon, meteor showers and eclipses for your position
 - **Clock:** UTC and local time, and a comparison with atomic clocks at national laboratories
 - **Tools:** antenna lengths, distances, locators and unit conversions
-- **Power:** battery level and watts, planned sleep, wake-up before a satellite pass, and a guard that switches off before the battery is empty
+- **Power:** battery level and watts, planned sleep, wake-up before a satellite pass, and a guard that switches off before the battery is empty. Not every computer wakes up by its own clock: try it once with a wake-up in 2 minutes
 - **Remote access:** optional, through your own Cloudflare Tunnel
 
 ## Which file do I need?

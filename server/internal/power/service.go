@@ -55,6 +55,8 @@ type Event struct {
 	By     string     `json:"by,omitempty"`      // alarm, person, restart
 	UsedWh float64    `json:"used_wh,omitempty"` // taken from the battery while asleep
 	Error  string     `json:"error,omitempty"`
+	Light  bool       `json:"light,omitempty"`  // slept in the lighter mode
+	Missed bool       `json:"missed,omitempty"` // the alarm was due and did nothing
 }
 
 type saved struct {
@@ -62,6 +64,8 @@ type saved struct {
 	Usage   map[string]Usage `json:"usage"`
 	Events  []Event          `json:"events"`
 	Proven  map[string]bool  `json:"proven"` // action -> the alarm has brought it back before
+	Missed  map[string]bool  `json:"missed"` // action -> the last alarm did not bring it back
+	Light   bool             `json:"light"`  // deep sleep failed here, so the lighter mode is used
 }
 
 // Summary goes to every page with the regular status.
@@ -81,6 +85,8 @@ type Report struct {
 	Usage     map[string]float64 `json:"usage"`
 	Events    []Event            `json:"events"`
 	Proven    map[string]bool    `json:"proven"`
+	Missed    map[string]bool    `json:"missed"`
+	Light     bool               `json:"light"`
 	CanSleep  bool               `json:"can_sleep"`
 	CanWake   bool               `json:"can_wake"`
 	MHz       float64            `json:"mhz"`
@@ -155,6 +161,32 @@ func (s *Service) load() {
 	if s.saved.Proven == nil {
 		s.saved.Proven = map[string]bool{}
 	}
+	if s.saved.Missed == nil {
+		s.saved.Missed = map[string]bool{}
+		for i := range s.saved.Events { // written by a version that did not judge this yet
+			s.judgeAlarm(&s.saved.Events[i])
+		}
+	}
+}
+
+const alarmGrace = 4 * time.Minute // a slow computer needs this long to start after its alarm
+
+// judgeAlarm learns from a finished event whether the alarm works here. If it fails to end a deep
+// sleep, the next try uses the lighter mode, in which more of the hardware stays awake.
+func (s *Service) judgeAlarm(e *Event) {
+	if e.Wake == nil || e.Back == nil || e.Error != "" {
+		return
+	}
+	switch {
+	case e.By == "alarm":
+		s.saved.Proven[e.Action], s.saved.Missed[e.Action] = true, false
+	case e.Back.Sub(*e.Wake) >= alarmGrace:
+		e.Missed = true
+		s.saved.Proven[e.Action], s.saved.Missed[e.Action] = false, true
+		if e.Action == "sleep" && s.canLight() {
+			s.saved.Light = true
+		}
+	}
 }
 
 func (s *Service) save() {
@@ -176,6 +208,9 @@ func (s *Service) path(p string) string { return filepath.Join(s.root, p) }
 
 func (s *Service) canSleep() bool {
 	return s.demo || strings.Contains(" "+readText(s.path("sys/power/state"))+" ", " mem ")
+}
+func (s *Service) canLight() bool {
+	return strings.Contains(readText(s.path("sys/power/mem_sleep")), "s2idle")
 }
 func (s *Service) canWake() bool {
 	_, err := os.Stat(s.path("sys/class/rtc/rtc0/wakealarm"))
@@ -461,6 +496,8 @@ func (s *Service) decide() {
 		s.waiting = "Too little time left to sleep"
 	case !s.canSleep() || !s.canWake():
 		s.waiting = "This computer cannot sleep and wake by itself"
+	case s.saved.Missed["sleep"]: // it would stay off until somebody comes
+		s.waiting = "The alarm did not wake this computer last time. Try sleep by hand once, with a wake-up in 2 minutes"
 	default:
 		w := wake.UTC()
 		s.plan = &Plan{Action: "sleep", At: now.Add(noticeTime).UTC(), Wake: &w, Why: "schedule"}
@@ -564,6 +601,15 @@ func (s *Service) do(p Plan) {
 		s.failed(cmd + " did nothing")
 		return
 	}
+	s.mu.Lock()
+	light := s.saved.Light
+	s.mu.Unlock()
+	if light {
+		if err := os.WriteFile(s.path("sys/power/mem_sleep"), []byte("s2idle"), 0o644); err != nil {
+			s.d.Log("power: the lighter sleep is not available: " + err.Error())
+			light = false
+		}
+	}
 	was, before := s.read(), s.now().Round(0)
 	err := os.WriteFile(s.path("sys/power/state"), []byte("mem"), 0o644) // returns after waking
 	back := s.now().Round(0)
@@ -579,14 +625,17 @@ func (s *Service) do(p Plan) {
 	if !was.OnAC && !is.OnAC {
 		used = math.Max(0, was.WhLeft-is.WhLeft)
 	}
-	s.amend(func(e *Event) { u := back.UTC(); e.Back, e.By, e.UsedWh = &u, by, used })
+	s.amend(func(e *Event) {
+		u := back.UTC()
+		e.Back, e.By, e.UsedWh, e.Light = &u, by, used, light
+		s.judgeAlarm(e)
+	})
 	s.d.Log(fmt.Sprintf("power: awake after %s, woken by %s", back.Sub(before).Round(time.Second), by))
 	if s.canWake() {
 		_ = s.setAlarm(time.Time{})
 	}
 	s.mu.Lock()
 	if by == "alarm" {
-		s.saved.Proven["sleep"] = true
 		s.quiet = s.now().Add(2 * time.Minute)
 	} else {
 		s.quiet = s.now().Add(30 * time.Minute) // someone wants to use it
@@ -667,10 +716,10 @@ func (s *Service) judgeBoot() {
 	switch {
 	case e.Action == "reboot":
 		e.By = "restart"
-	case e.Wake != nil && boot.Sub(*e.Wake) > -2*time.Minute && boot.Sub(*e.Wake) < 4*time.Minute:
+	case e.Wake != nil && boot.Sub(*e.Wake) > -2*time.Minute && boot.Sub(*e.Wake) < alarmGrace:
 		e.By = "alarm"
-		s.saved.Proven[e.Action] = true
 	}
+	s.judgeAlarm(e)
 	s.mu.Unlock()
 	s.save()
 }
@@ -688,7 +737,7 @@ func (s *Service) Report() Report {
 	busy, passes := s.d.Busy(), s.d.Passes()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r := Report{Battery: s.bat, AvgWatts: mean(s.recent), Plan: s.plan, Waiting: s.waiting, Usage: map[string]float64{}, Proven: map[string]bool{},
+	r := Report{Battery: s.bat, AvgWatts: mean(s.recent), Plan: s.plan, Waiting: s.waiting, Usage: map[string]float64{}, Proven: map[string]bool{}, Missed: map[string]bool{}, Light: s.saved.Light,
 		Samples: append([]Sample{}, s.saved.Samples...), Events: append([]Event{}, s.saved.Events...),
 		CanSleep: s.canSleep(), CanWake: s.canWake(), MHz: s.maxMHz(), Screen: s.screen(), Busy: busy}
 	for k, u := range s.saved.Usage {
@@ -698,6 +747,9 @@ func (s *Service) Report() Report {
 	}
 	for k, v := range s.saved.Proven {
 		r.Proven[k] = v
+	}
+	for k, v := range s.saved.Missed {
+		r.Missed[k] = v
 	}
 	if t, ok := nextStart(c, now, s.d.Zone()); ok {
 		u := t.UTC()

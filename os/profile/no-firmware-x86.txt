@@ -1,0 +1,6 @@
+modules/firmware/nvidia/tu1*
+modules/firmware/nvidia/ga1*
+modules/firmware/nvidia/ad1*
+modules/firmware/nvidia/gh1*
+modules/firmware/nvidia/gb1*
+modules/firmware/nvidia/gb2*

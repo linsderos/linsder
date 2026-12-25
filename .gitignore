@@ -19,3 +19,4 @@ dev-data/
 config/linsder.conf
 config/*.env
 *.token
+.sources.tar.xz
