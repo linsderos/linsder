@@ -1,0 +1,165 @@
+name: Build
+
+# Every push is tested. Images are built for pushes to main and for version tags such as v1.0.0;
+# a tag also publishes them as a release and updates the website.
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+    paths-ignore: [ '**.md', 'site/**' ]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scripts
+        run: |
+          shellcheck -s sh -S warning -e SC2034,SC1090,SC1091 build.sh build/*.sh os/overlay/etc/init.d/* os/overlay/etc/local.d/* tests/*.sh
+          for f in os/profile/*.sh; do sh -n "$f"; done
+          python3 -m py_compile tests/boot.py
+          for f in server/web/static/js/*.js; do node --check --input-type=module < "$f"; done
+      - name: Nothing private
+        run: sh tests/no-private-data.sh
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Server
+        run: cd server && go vet ./... && go test ./...
+      - name: Network service against a simulated router
+        run: |
+          . ./build/versions.env
+          for part in dhcp nodhcp; do
+            docker run --rm --privileged -v "$PWD":/work:ro "alpine:${ALPINE_VER}" \
+              sh /work/tests/net-sim.sh $part > "/tmp/net-$part.log" 2>&1 &
+            eval "pid_$part=$!"
+          done
+          rc=0
+          wait "$pid_dhcp" || rc=1
+          wait "$pid_nodhcp" || rc=1
+          cat /tmp/net-*.log
+          exit $rc
+
+  image:
+    needs: test
+    # In a private copy, images are only built when somebody starts the workflow by hand.
+    if: github.event_name != 'pull_request' && (!github.event.repository.private || github.event_name == 'workflow_dispatch')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: pc-x86_64, runner: ubuntu-latest, platform: linux/amd64 }
+          - { name: pc-x86, runner: ubuntu-latest, platform: linux/386 }
+          - { name: arm64, runner: ubuntu-24.04-arm, platform: linux/arm64 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/v*) echo "LINSDER_VERSION=${GITHUB_REF#refs/tags/v}" ;;
+            *) echo "LINSDER_VERSION=$(date -u +%Y%m%d)" ;;
+          esac >> "$GITHUB_ENV"
+      # Compiling the radio programs takes most of the time and they rarely change.
+      - name: Compiled programs from an earlier run
+        id: native
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .stage
+            .stage-apks.txt
+            .stage-native.stamp
+          key: native-${{ matrix.name }}-${{ hashFiles('build/versions.env', 'build/build-apps.sh', 'tools/js8decode/**') }}
+      - name: Build
+        run: |
+          . ./build/versions.env
+          docker run --rm --platform ${{ matrix.platform }} -v "$PWD":/work -w /work \
+            -e LINSDER_VERSION "alpine:${ALPINE_VER}" sh build/build-in-alpine.sh
+          sudo chown -R "$(id -u):$(id -g)" dist .stage .stage-* .cache || true
+      # Saved even if a later step fails, so that a retry does not compile again.
+      - name: Keep the compiled programs
+        if: always() && steps.native.outputs.cache-hit != 'true' && hashFiles('.stage-native.stamp') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .stage
+            .stage-apks.txt
+            .stage-native.stamp
+          key: ${{ steps.native.outputs.cache-primary-key }}
+      - name: Pack the sources of the compiled programs
+        if: matrix.name == 'pc-x86_64' && steps.native.outputs.cache-hit != 'true'
+        run: sh build/pack-sources.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+          retention-days: 5
+          compression-level: 0
+
+  boot:
+    needs: image
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 64-bit PC with BIOS, from: pc-x86_64, image: 'linsder-*-pc-x86_64.iso' }
+          - { name: 64-bit PC with UEFI, from: pc-x86_64, image: 'linsder-*-pc-x86_64.iso', flags: --uefi }
+          - { name: 32-bit PC with BIOS, from: pc-x86, image: 'linsder-*-pc-x86.iso' }
+          - { name: 32-bit PC with UEFI, from: pc-x86, image: 'linsder-*-pc-x86.iso', flags: --uefi }
+          - { name: Raspberry Pi 3, from: arm64, image: 'linsder-*-raspberrypi.img.gz', flags: --wait 1500 }
+          - { name: ARM board with UEFI, from: arm64, image: 'linsder-*-arm64-boards.img.gz', flags: --wait 1200 }
+          - { name: ARM board with U-Boot, from: arm64, image: 'linsder-*-arm64-boards.img.gz', flags: --uboot --wait 1200 }
+    name: Start on a ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.from }}
+          path: dist
+      - name: Start it twice in QEMU and use it
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends mtools openssh-client qemu-system-x86 qemu-system-arm seabios ovmf ovmf-ia32 qemu-efi-aarch64
+          sudo chmod 666 /dev/kvm 2>/dev/null || true
+          python3 tests/boot.py ${{ matrix.flags }} dist/${{ matrix.image }}
+
+  release:
+    needs: boot
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum linsder-* > SHA256SUMS
+          cat SHA256SUMS
+          tag="${GITHUB_REF#refs/tags/}"
+          notes=../docs/releases/"$tag".md
+          [ -f "$notes" ] && set -- --notes-file "$notes" || set -- --generate-notes
+          gh release create "$tag" --title "Linsder ${tag#v}" "$@" linsder-* SHA256SUMS
+          gh workflow run website.yml

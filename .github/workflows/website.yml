@@ -1,0 +1,44 @@
+name: Website
+
+# Publishes the page with the newest release. The release job starts this too.
+on:
+  push:
+    branches: [ main ]
+    paths: [ 'site/**', 'server/web/static/fonts/**', 'server/web/static/icon.svg', '.github/workflows/website.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: website
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fill in the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/releases/latest" > release.json 2>/dev/null; then
+            gh release download "$(python3 -c 'import json;print(json.load(open("release.json"))["tag_name"])')" --pattern SHA256SUMS
+            python3 site/build.py public release.json SHA256SUMS
+          else
+            python3 site/build.py public
+          fi
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - id: pages
+        uses: actions/deploy-pages@v4

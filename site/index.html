@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Linsder, a radio ground station on a USB stick</title>
+  <meta name="description" content="Start any PC or Raspberry Pi from a stick or card and hear aircraft, satellites, ham radio and time signals in your browser. Free and open source.">
+  <meta property="og:title" content="Linsder, a radio ground station on a USB stick">
+  <meta property="og:description" content="Hear aircraft, satellites, ham radio and time signals in your browser, with a small USB receiver and a computer you already have.">
+  <meta property="og:image" content="https://nanobiolog.github.io/linsder-os/shots/aircraft.webp">
+  <meta name="theme-color" content="#E4EAED">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/barlow-semi-condensed-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top wrap">
+    <a class="name" href="./">Linsder</a>
+    <nav aria-label="Site">
+      <a href="#download">Download</a>
+      <a href="https://github.com/nanobiolog/linsder-os#readme">Guide</a>
+      <a href="https://github.com/nanobiolog/linsder-os">Source</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="intro wrap">
+      <h1>Turn a computer you already have into a radio ground station</h1>
+      <p>Linsder starts from a USB stick or an SD card. With a small RTL-SDR receiver it listens to aircraft, satellites, ham radio and time signals, and shows everything in your browser. Nothing is installed on the computer.</p>
+      <p class="get"><a class="button" href="{{pc64_url}}">{{main_label}}</a> <a href="#download">Other computers and checksums</a></p>
+    </section>
+
+    <section class="receiver" aria-labelledby="dial-title">
+      <h2 id="dial-title" class="wrap">What it hears</h2>
+      <div class="glass">
+        <div class="dial wrap" id="dial">
+          <div class="band" data-from="2" data-to="30" data-step="1" data-label="4">
+            <span class="band-name">Shortwave</span>
+            <div class="scale">
+              <a class="mark" href="#time" data-mhz="9.996">Time</a>
+              <a class="mark" href="#ft8" data-mhz="14.074">FT8</a>
+            </div>
+          </div>
+          <div class="band" data-from="129" data-to="147" data-step="0.5" data-label="2">
+            <span class="band-name">VHF</span>
+            <div class="scale">
+              <a class="mark" href="#acars" data-mhz="131.725">ACARS</a>
+              <a class="mark" href="#satellites" data-mhz="137.9">Satellites</a>
+              <a class="mark" href="#aprs" data-mhz="144.8">APRS</a>
+            </div>
+          </div>
+          <div class="band" data-from="900" data-to="1700" data-step="25" data-label="4">
+            <span class="band-name">L band</span>
+            <div class="scale">
+              <a class="mark" href="#aircraft" data-mhz="1090">Aircraft</a>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="signals wrap">
+        <article id="aircraft">
+          <div>
+            <h3>Aircraft</h3>
+            <p class="mhz">1090 MHz</p>
+            <p>Airliners send their position twice a second. See them on a map that works offline, with height, speed, trails and emergency codes, up to a few hundred kilometres away.</p>
+          </div>
+          <img src="shots/aircraft.webp" width="1280" height="800" alt="Map with aircraft around the station and a list with their height, speed and distance">
+        </article>
+        <article id="satellites">
+          <div>
+            <h3>Satellites</h3>
+            <p class="mhz">137.9 MHz</p>
+            <p>Linsder follows weather, amateur and packet radio satellites, tells you when each one rises, and records Meteor weather pictures by itself. Coastlines and borders are drawn over the finished picture.</p>
+          </div>
+          <img src="shots/satellites.webp" width="1280" height="800" loading="lazy" alt="Next satellite pass with a sky chart, a world map and a table of passes">
+        </article>
+        <article id="acars">
+          <div>
+            <h3>Aircraft text</h3>
+            <p class="mhz">131.725 MHz</p>
+            <p>ACARS is the short text that airliners and the ground send each other: weather requests, gate changes, positions. Channels for your part of the world are set when you first sign in.</p>
+          </div>
+          <img src="shots/acars.webp" width="1280" height="800" loading="lazy" alt="List of ACARS messages with flight numbers and text">
+        </article>
+        <article id="aprs">
+          <div>
+            <h3>APRS</h3>
+            <p class="mhz">144.8 MHz, 145.825 MHz</p>
+            <p>Ham radio stations send positions, weather and short messages in packets. Linsder hears them directly and, at 145.825 MHz, through the space station.</p>
+          </div>
+          <img src="shots/aprs.webp" width="1280" height="800" loading="lazy" alt="Map of APRS stations with a list of packets">
+        </article>
+        <article id="ft8">
+          <div>
+            <h3>FT8 and JS8</h3>
+            <p class="mhz">14.074 MHz</p>
+            <p>Weak signals from the other side of the world, decoded every 15 seconds. Space weather and a forecast for each band show when it is worth listening.</p>
+          </div>
+          <img src="shots/live.webp" width="1280" height="800" loading="lazy" alt="Large frequency display, a waterfall and a list of FT8 calls">
+        </article>
+        <article id="time">
+          <div>
+            <h3>Time signals</h3>
+            <p class="mhz">9.996 MHz</p>
+            <p>Compare the station's clock with atomic clocks over the internet, or by radio with a shortwave time signal when there is no internet at all.</p>
+          </div>
+          <img src="shots/clock.webp" width="1280" height="800" loading="lazy" alt="Clock page with UTC, local time and the comparison with atomic clocks">
+        </article>
+      </div>
+      <p class="wrap note">The pictures come from the demo mode, where all signals are invented.</p>
+    </section>
+
+    <section id="download" class="wrap">
+      <h2>Download</h2>
+      <p>{{release_line}}</p>
+      {{downloads}}
+      <details>
+        <summary>How to compare the checksum</summary>
+        <p>Run the line for your system in the folder with the file. The result has to be the same as the SHA-256 above.</p>
+        <dl class="commands">
+          <dt>Windows</dt><dd><code>certutil -hashfile FILE SHA256</code></dd>
+          <dt>macOS</dt><dd><code>shasum -a 256 FILE</code></dd>
+          <dt>Linux</dt><dd><code>sha256sum FILE</code></dd>
+        </dl>
+      </details>
+    </section>
+
+    <section class="wrap">
+      <h2>Start</h2>
+      <ol class="steps">
+        <li><strong>Write the file to a stick or card.</strong> Use 8 GB or more. <a href="https://etcher.balena.io">balenaEtcher</a> works on every system; in Rufus choose DD image mode. Everything on the stick is erased.</li>
+        <li><strong>No network cable?</strong> Open <code>linsder.conf</code> on the finished stick with a text editor and enter your Wi-Fi name and password.</li>
+        <li><strong>Plug in the receiver and start the computer from the stick.</strong> The key for the start menu is usually F12, F10 or Esc.</li>
+        <li><strong>Open the address that appears on the screen.</strong> The first password is shown next to it. Then enter where the station is and choose your own password.</li>
+      </ol>
+      <p>Settings, pictures and logs are kept on the stick. The computer's own disk is never touched.</p>
+    </section>
+
+    <section class="wrap">
+      <h2>What you need</h2>
+      <dl class="needs">
+        <dt>Computer</dt>
+        <dd>A PC with at least 1 GB of memory, or a Raspberry Pi 3, 4, 5 or Zero 2 W. An old laptop is ideal: its battery bridges power cuts, and Linsder can put it to sleep and wake it for the next satellite.</dd>
+        <dt>Receiver</dt>
+        <dd>Any RTL-SDR stick. Shortwave needs one that can tune below 24 MHz, such as the RTL-SDR Blog V4.</dd>
+        <dt>Antenna</dt>
+        <dd>A 53 cm wire on each side makes a good antenna for satellites at 137 MHz. The Tools page works out the length for any frequency.</dd>
+      </dl>
+      <p>{{tested}}</p>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <p>Made by Atil Ihsan Yali, TA1CSF. Built on <a href="https://alpinelinux.org">Alpine Linux</a> by Natanael Copa and the Alpine developers, with radio programs by <a href="https://github.com/nanobiolog/linsder-os/blob/main/THIRD_PARTY.md">many others</a>.</p>
+    <p>Free software under the <a href="https://github.com/nanobiolog/linsder-os/blob/main/LICENSE">GNU GPL, version 3</a>. Alpine Linux does not endorse this project.</p>
+    <p>Rules about listening to radio signals and passing on what you hear differ between countries. Check yours.</p>
+  </footer>
+  <script src="page.js" defer></script>
+</body>
+</html>
