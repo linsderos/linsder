@@ -123,7 +123,7 @@ jobs:
           - { name: ARM board with UEFI, from: arm64, image: 'linsder-*-arm64-boards.img.gz', flags: --wait 1200 }
           - { name: ARM board with U-Boot, from: arm64, image: 'linsder-*-arm64-boards.img.gz', flags: --uboot --wait 1200 }
     name: Start on a ${{ matrix.name }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # later versions have no firmware for 32-bit UEFI (ovmf-ia32)
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
