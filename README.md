@@ -1,3 +1,5 @@
+<img src="site/logo.png" alt="A penguin with headphones at a radio, with antennas behind it" width="180">
+
 # Linsder
 
 **A radio ground station that starts from a USB stick.**

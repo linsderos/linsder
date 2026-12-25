@@ -36,9 +36,8 @@ def main():
             digest, name = line.split()
             sums[name.lstrip("*")] = digest
     os.makedirs(out, exist_ok=True)
-    for f in ("style.css", "page.js"):
+    for f in ("style.css", "page.js", "icon.png", "touch-icon.png"):
         shutil.copy(os.path.join(HERE, f), out)
-    shutil.copy(os.path.join(FONTS, "icon.svg"), out)
     shutil.copytree(os.path.join(FONTS, "fonts"), os.path.join(out, "fonts"), dirs_exist_ok=True)
     shutil.copytree(os.path.join(HERE, "shots"), os.path.join(out, "shots"), dirs_exist_ok=True)
 
