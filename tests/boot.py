@@ -281,7 +281,8 @@ def test(m, wait):
     web.call("POST", "/api/login", {"password": NEW_PASSWORD})
     st = web.call("GET", "/api/status")
     expect(abs(st["station"]["lat"] - 51.4779) < 1e-6 and st["station"]["name"] == "Boot test", "position and name were kept")
-    expect(shell(m, NEW_PASSWORD, "true")[0] == 0, "SSH still accepts the new password")
+    code, _, err = shell(m, NEW_PASSWORD, "true")
+    expect(code == 0, "SSH still accepts the new password " + err.strip()[:200])
     if m.kind == "pc":
         expect("First password" not in m.log, "the first password is no longer shown")
 

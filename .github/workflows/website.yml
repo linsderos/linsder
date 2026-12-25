@@ -4,7 +4,7 @@ name: Website
 on:
   push:
     branches: [ main ]
-    paths: [ 'site/**', 'server/web/static/fonts/**', 'server/web/static/icon.svg', '.github/workflows/website.yml' ]
+    paths: [ 'site/**', 'server/web/static/fonts/**', '.github/workflows/website.yml' ]
   workflow_dispatch:
 
 permissions:

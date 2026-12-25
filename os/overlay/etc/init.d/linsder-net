@@ -28,6 +28,7 @@ SYS_NET="${SYS_NET:-/sys/class/net}"
 RUN="${RUN:-/run}"
 ISSUE="${ISSUE:-/etc/issue}"
 RESOLV="${RESOLV:-/etc/resolv.conf}"
+DATA="${DATA:-/data}"
 
 tty_msg() {
     printf '\n[LINSDER] %s\n' "$1" > /dev/tty1 2>/dev/null || true
@@ -55,6 +56,26 @@ strip_outer_quotes() {
             ;;
     esac
     printf '%s' "$s"
+}
+
+# ADMIN_PASSWORD counts once for SSH and the console, as it does for the web page: set again at
+# every start, it would undo a password that the owner has changed since. root.shadow (restored by
+# init.d/linsder-access) keeps it valid after the line in linsder.conf has been cleared.
+apply_root_password() {
+    used="$DATA/config/ssh-password-applied"
+    old="$(cat "$used" 2>/dev/null)"
+    if [ -n "$old" ]; then
+        salt="$(printf '%s' "$old" | cut -d'$' -f3)"
+        [ "$(printf '%s\n' "$1" | cryptpw -m sha512 -S "$salt" -P 0 2>/dev/null)" != "$old" ] || return 1
+    fi
+    new="$(printf '%s\n' "$1" | cryptpw -m sha512 -P 0 2>/dev/null)"
+    printf 'root:%s\n' "$new" | chpasswd -e >/dev/null 2>&1
+    (
+        umask 077
+        mkdir -p "$DATA/config"
+        printf 'root:%s\n' "$new" > "$DATA/config/root.shadow"
+        printf '%s\n' "$new" > "$used"
+    )
 }
 
 find_boot_disk() {
@@ -376,12 +397,11 @@ load_usb_cfg() {
 
     if [ -n "$USB_ADMIN_PASSWORD" ]; then
         if [ "${#USB_ADMIN_PASSWORD}" -ge 4 ]; then
-            printf 'root:%s\n' "$USB_ADMIN_PASSWORD" | chpasswd 2>/dev/null || true
-            : > /run/linsder-custom-pw
-            mkdir -p /data
-            printf '%s\n' "$USB_ADMIN_PASSWORD" > /data/linsder-admin.pass
-            chmod 0600 /data/linsder-admin.pass
-            tty_msg "Using ADMIN_PASSWORD from linsder.conf"
+            apply_root_password "$USB_ADMIN_PASSWORD" && tty_msg "Using the new ADMIN_PASSWORD from linsder.conf"
+            : > "$RUN/linsder-custom-pw"
+            mkdir -p "$DATA"
+            printf '%s\n' "$USB_ADMIN_PASSWORD" > "$DATA/linsder-admin.pass"
+            chmod 0600 "$DATA/linsder-admin.pass"
             [ "${#USB_ADMIN_PASSWORD}" -ge 8 ] || tty_msg "WARN: that password is short; at least 8 characters are safer"
         else
             tty_msg "WARN: ADMIN_PASSWORD must be at least 4 chars; ignoring"

@@ -9,7 +9,7 @@ command -v dnsmasq >/dev/null 2>&1 && command -v arping >/dev/null 2>&1 && ip -V
 PART="${1:-all}"
 SVC="$(dirname "$0")/../os/overlay/etc/init.d/linsder-net"
 T="$(mktemp -d)"
-export RUN="$T" ISSUE="$T/issue" RESOLV="$T/resolv.conf" FIRST_PW="$T/first-password"
+export RUN="$T" ISSUE="$T/issue" RESOLV="$T/resolv.conf" FIRST_PW="$T/first-password" DATA="$T/data"
 echo "k7mq-w29x-dp4t" > "$FIRST_PW"
 LOG=/var/log/linsder-net.log
 : > "$LOG"
@@ -109,6 +109,21 @@ write_wpa_file "$T/wpa.conf" 0
 write_wpa_file "$T/wpa3.conf" 3
 expect "escapes quotes for wpa_supplicant" 1 'grep -qF "psk=\"p=a#ss \\\"x\\\"\"" "$T/wpa.conf"'
 expect "offers WPA3 separately" 1 'grep -q "key_mgmt=SAE" "$T/wpa3.conf" && ! grep -q SAE "$T/wpa.conf"'
+echo "== 6. the password from linsder.conf"
+root_is() { # does this password open the root account?
+	h="$(grep '^root:' /etc/shadow | cut -d: -f2)"
+	[ "$(printf '%s\n' "$1" | cryptpw -m sha512 -S "$(echo "$h" | cut -d'$' -f3)" -P 0)" = "$h" ]
+}
+KEPT="$DATA/config/root.shadow"
+apply_root_password 'card: pa$s "1"'
+expect "is set at the first start and kept for later" 1 'root_is "card: pa\$s \"1\"" && [ "$(cut -d: -f2 "$KEPT")" = "$(grep ^root: /etc/shadow | cut -d: -f2)" ]'
+expect "is readable by root only" 1 '[ "$(stat -c %a "$KEPT")" = 600 ] && [ "$(stat -c %a "$DATA/config/ssh-password-applied")" = 600 ]'
+echo 'root:changed in the web page' | chpasswd -c sha512 >/dev/null 2>&1
+apply_root_password 'card: pa$s "1"'
+expect "does not undo a password that was changed since" 1 'root_is "changed in the web page"'
+apply_root_password 'another one'
+expect "counts again when it is a new one" 1 'root_is "another one"'
+
 echo "--- messages shown on the screen:"
 cat "$LOG"
 [ "$fails" -eq 0 ] && echo "ALL PASSED" || echo "$fails FAILED"
