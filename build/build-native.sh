@@ -213,7 +213,7 @@ for src in "$CACHE"/src/*; do
 	lic="$STAGE/usr/local/share/licenses/$(basename "$src")"
 	mkdir -p "$lic"
 	for f in "$src"/LICEN[CS]E* "$src"/COPYING* "$src"/README.md; do
-		[ -f "$f" ] && cp "$f" "$lic/"
+		if [ -f "$f" ]; then cp "$f" "$lic/"; fi
 	done
 done
 }
