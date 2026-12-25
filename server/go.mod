@@ -1,4 +1,4 @@
-module github.com/nanobiolog/linsder-os/server
+module github.com/linsderos/linsder/server
 
 go 1.22
 

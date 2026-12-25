@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nanobiolog/linsder-os/server/internal/store"
+	"github.com/linsderos/linsder/server/internal/store"
 )
 
 var aprsRe = regexp.MustCompile(`([A-Z0-9]{1,6}(?:-\d{1,2})?)>([^:]+):(.*)$`)

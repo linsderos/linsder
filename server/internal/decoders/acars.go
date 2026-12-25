@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nanobiolog/linsder-os/server/internal/store"
+	"github.com/linsderos/linsder/server/internal/store"
 )
 
 type acarsJSON struct {

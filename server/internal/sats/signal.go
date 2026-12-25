@@ -7,7 +7,7 @@ import (
 	"os"
 	"regexp"
 
-	"github.com/nanobiolog/linsder-os/server/internal/dsp"
+	"github.com/linsderos/linsder/server/internal/dsp"
 )
 
 // Signal describes what a recording of a Meteor pass contains, so that a pass without a

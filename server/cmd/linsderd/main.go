@@ -14,17 +14,17 @@ import (
 	"time"
 	_ "time/tzdata" // the USB system has no time zone files
 
-	"github.com/nanobiolog/linsder-os/server/internal/api"
-	"github.com/nanobiolog/linsder-os/server/internal/auth"
-	"github.com/nanobiolog/linsder-os/server/internal/clock"
-	"github.com/nanobiolog/linsder-os/server/internal/config"
-	"github.com/nanobiolog/linsder-os/server/internal/demo"
-	"github.com/nanobiolog/linsder-os/server/internal/power"
-	"github.com/nanobiolog/linsder-os/server/internal/radio"
-	"github.com/nanobiolog/linsder-os/server/internal/sats"
-	"github.com/nanobiolog/linsder-os/server/internal/spacewx"
-	"github.com/nanobiolog/linsder-os/server/internal/store"
-	"github.com/nanobiolog/linsder-os/server/internal/tunnel"
+	"github.com/linsderos/linsder/server/internal/api"
+	"github.com/linsderos/linsder/server/internal/auth"
+	"github.com/linsderos/linsder/server/internal/clock"
+	"github.com/linsderos/linsder/server/internal/config"
+	"github.com/linsderos/linsder/server/internal/demo"
+	"github.com/linsderos/linsder/server/internal/power"
+	"github.com/linsderos/linsder/server/internal/radio"
+	"github.com/linsderos/linsder/server/internal/sats"
+	"github.com/linsderos/linsder/server/internal/spacewx"
+	"github.com/linsderos/linsder/server/internal/store"
+	"github.com/linsderos/linsder/server/internal/tunnel"
 )
 
 func main() {

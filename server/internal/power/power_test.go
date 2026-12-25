@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nanobiolog/linsder-os/server/internal/config"
+	"github.com/linsderos/linsder/server/internal/config"
 )
 
 // fake builds a copy of the system files as a laptop shows them.

@@ -10,12 +10,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nanobiolog/linsder-os/server/internal/astro"
-	"github.com/nanobiolog/linsder-os/server/internal/clock"
-	"github.com/nanobiolog/linsder-os/server/internal/config"
-	"github.com/nanobiolog/linsder-os/server/internal/power"
-	"github.com/nanobiolog/linsder-os/server/internal/sats"
-	"github.com/nanobiolog/linsder-os/server/internal/spacewx"
+	"github.com/linsderos/linsder/server/internal/astro"
+	"github.com/linsderos/linsder/server/internal/clock"
+	"github.com/linsderos/linsder/server/internal/config"
+	"github.com/linsderos/linsder/server/internal/power"
+	"github.com/linsderos/linsder/server/internal/sats"
+	"github.com/linsderos/linsder/server/internal/spacewx"
 )
 
 // Extras are the services behind the sky, clock and space weather pages.

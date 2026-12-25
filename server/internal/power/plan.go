@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/nanobiolog/linsder-os/server/internal/config"
+	"github.com/linsderos/linsder/server/internal/config"
 )
 
 // Plan is one sleep, shutdown or restart that is about to happen.

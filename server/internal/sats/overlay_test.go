@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nanobiolog/linsder-os/server/internal/config"
-	"github.com/nanobiolog/linsder-os/server/internal/radio"
-	"github.com/nanobiolog/linsder-os/server/internal/store"
+	"github.com/linsderos/linsder/server/internal/config"
+	"github.com/linsderos/linsder/server/internal/radio"
+	"github.com/linsderos/linsder/server/internal/store"
 )
 
 const cfgSample = `{ // SatDump's file has comments

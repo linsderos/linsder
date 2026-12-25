@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nanobiolog/linsder-os/server/internal/config"
-	"github.com/nanobiolog/linsder-os/server/internal/decoders"
-	"github.com/nanobiolog/linsder-os/server/internal/dsp"
-	"github.com/nanobiolog/linsder-os/server/internal/store"
-	"github.com/nanobiolog/linsder-os/server/internal/sysinfo"
+	"github.com/linsderos/linsder/server/internal/config"
+	"github.com/linsderos/linsder/server/internal/decoders"
+	"github.com/linsderos/linsder/server/internal/dsp"
+	"github.com/linsderos/linsder/server/internal/store"
+	"github.com/linsderos/linsder/server/internal/sysinfo"
 )
 
 // dongleState says whether a receiver is plugged in. Where that is unknown, the tool decides.

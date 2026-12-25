@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nanobiolog/linsder-os/server/internal/store"
+	"github.com/linsderos/linsder/server/internal/store"
 )
 
 // decode_ft8 prints lines such as:

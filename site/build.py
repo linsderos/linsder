@@ -42,7 +42,7 @@ def main():
     shutil.copytree(os.path.join(FONTS, "fonts"), os.path.join(out, "fonts"), dirs_exist_ok=True)
     shutil.copytree(os.path.join(HERE, "shots"), os.path.join(out, "shots"), dirs_exist_ok=True)
 
-    releases = "https://github.com/nanobiolog/linsder-os/releases"
+    releases = "https://github.com/linsderos/linsder/releases"
     fill = {"pc64_url": releases, "main_label": "See all versions", "tested": "", "downloads": "",
             "release_line": f'The first version is being built. It will appear here and on the <a href="{releases}">release page</a>.'}
     if release:
@@ -67,7 +67,7 @@ def main():
         version = html.escape(release["tag_name"].lstrip("v"))
         fill["release_line"] = f'Version {version} from {int(d)} {MONTHS[int(m) - 1]} {y}. The long number under each file is its SHA-256 checksum. <a href="{html.escape(release["html_url"])}">What is new</a>, <a href="{releases}">all versions</a>.'
         fill["downloads"] = "<table><tbody>" + "".join(rows) + "</tbody></table>"
-        fill["tested"] = "Before a version is published, every image is started in an emulator, set up, switched off and started again. The Raspberry Pi and ARM board images have not been tried on real boards yet. If you try one, please <a href=\"https://github.com/nanobiolog/linsder-os/issues\">say how it went</a>."
+        fill["tested"] = "Before a version is published, every image is started in an emulator, set up, switched off and started again. The Raspberry Pi and ARM board images have not been tried on real boards yet. If you try one, please <a href=\"https://github.com/linsderos/linsder/issues\">say how it went</a>."
     page = open(os.path.join(HERE, "index.html")).read()
     page = re.sub(r"\{\{(\w+)\}\}", lambda m: fill[m.group(1)], page)
     with open(os.path.join(out, "index.html"), "w") as f:

@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/nanobiolog/linsder-os/server/internal/config"
-	"github.com/nanobiolog/linsder-os/server/internal/power"
+	"github.com/linsderos/linsder/server/internal/config"
+	"github.com/linsderos/linsder/server/internal/power"
 )
 
 func (s *Server) powerRoutes(read, admin func(string, http.HandlerFunc)) {

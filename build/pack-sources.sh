@@ -1,5 +1,5 @@
 #!/bin/sh
-# Collects the exact sources of the programs that build-apps.sh compiled, for the release page.
+# Collects the exact sources of the programs that build-native.sh compiled, for the release page.
 set -eu
 cd "$(dirname "$0")/.."
 VERSION="${LINSDER_VERSION:-$(date -u +%Y%m%d)}"

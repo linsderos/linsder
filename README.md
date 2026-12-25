@@ -6,7 +6,7 @@ Linsder turns a PC, a Raspberry Pi or another small ARM computer into a listenin
 
 It runs from memory and never touches the computer's own disk. Settings, pictures and logs are kept on the stick.
 
-[Website and downloads](https://nanobiolog.github.io/linsder-os/) | [Releases](https://github.com/nanobiolog/linsder-os/releases) | [Report a problem](https://github.com/nanobiolog/linsder-os/issues)
+[Website and downloads](https://linsderos.github.io/linsder/) | [Releases](https://github.com/linsderos/linsder/releases) | [Report a problem](https://github.com/linsderos/linsder/issues)
 
 ![The aircraft page with a map, a list of flights and an emergency code](site/shots/aircraft.webp)
 
@@ -46,13 +46,13 @@ The console has more to offer:
 
 The computer needs 1 GB of memory. The PC images start with BIOS and UEFI; switch Secure Boot off. 32-bit ARM boards, such as the first Raspberry Pi, the Pi 2 and the Pi Zero, are not supported.
 
-**How well is this tested?** Every image is started in an emulator before it is published: it is set up, switched off, started again, and checked for lost settings. The Raspberry Pi and ARM board images have not been tried on real boards yet. If you try one, please [say how it went](https://github.com/nanobiolog/linsder-os/issues).
+**How well is this tested?** Every image is started in an emulator before it is published: it is set up, switched off, started again, and checked for lost settings. The Raspberry Pi and ARM board images have not been tried on real boards yet. If you try one, please [say how it went](https://github.com/linsderos/linsder/issues).
 
 ## Getting started
 
 You need a USB stick or SD card of 8 GB or more, an RTL-SDR receiver and an antenna. For shortwave, the receiver has to tune below 24 MHz, as the RTL-SDR Blog V4 does.
 
-1. **Download** the file for your computer and compare its SHA-256 with the one on the [website](https://nanobiolog.github.io/linsder-os/#download) or in `SHA256SUMS`.
+1. **Download** the file for your computer and compare its SHA-256 with the one on the [website](https://linsderos.github.io/linsder/#download) or in `SHA256SUMS`.
 
    ```sh
    sha256sum FILE                     # Linux

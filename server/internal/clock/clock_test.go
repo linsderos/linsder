@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nanobiolog/linsder-os/server/internal/config"
+	"github.com/linsderos/linsder/server/internal/config"
 )
 
 func TestTracking(t *testing.T) { // a real answer

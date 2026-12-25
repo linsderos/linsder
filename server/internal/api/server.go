@@ -20,16 +20,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nanobiolog/linsder-os/server/internal/auth"
-	"github.com/nanobiolog/linsder-os/server/internal/clock"
-	"github.com/nanobiolog/linsder-os/server/internal/config"
-	"github.com/nanobiolog/linsder-os/server/internal/power"
-	"github.com/nanobiolog/linsder-os/server/internal/radio"
-	"github.com/nanobiolog/linsder-os/server/internal/sats"
-	"github.com/nanobiolog/linsder-os/server/internal/store"
-	"github.com/nanobiolog/linsder-os/server/internal/sysinfo"
-	"github.com/nanobiolog/linsder-os/server/internal/tunnel"
-	"github.com/nanobiolog/linsder-os/server/web"
+	"github.com/linsderos/linsder/server/internal/auth"
+	"github.com/linsderos/linsder/server/internal/clock"
+	"github.com/linsderos/linsder/server/internal/config"
+	"github.com/linsderos/linsder/server/internal/power"
+	"github.com/linsderos/linsder/server/internal/radio"
+	"github.com/linsderos/linsder/server/internal/sats"
+	"github.com/linsderos/linsder/server/internal/store"
+	"github.com/linsderos/linsder/server/internal/sysinfo"
+	"github.com/linsderos/linsder/server/internal/tunnel"
+	"github.com/linsderos/linsder/server/web"
 )
 
 var hostName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)

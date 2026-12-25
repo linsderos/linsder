@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nanobiolog/linsder-os/server/internal/config"
+	"github.com/linsderos/linsder/server/internal/config"
 )
 
 // Deps is what the service needs from the rest of the program.

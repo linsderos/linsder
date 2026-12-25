@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nanobiolog/linsder-os/server/internal/config"
+	"github.com/linsderos/linsder/server/internal/config"
 	"golang.org/x/crypto/bcrypt"
 )
 

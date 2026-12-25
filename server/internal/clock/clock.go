@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nanobiolog/linsder-os/server/internal/config"
+	"github.com/linsderos/linsder/server/internal/config"
 )
 
 // Chrony is the state of the time service that steers the system clock.

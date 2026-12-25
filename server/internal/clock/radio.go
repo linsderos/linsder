@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nanobiolog/linsder-os/server/internal/config"
-	"github.com/nanobiolog/linsder-os/server/internal/dsp"
-	"github.com/nanobiolog/linsder-os/server/internal/radio"
+	"github.com/linsderos/linsder/server/internal/config"
+	"github.com/linsderos/linsder/server/internal/dsp"
+	"github.com/linsderos/linsder/server/internal/radio"
 )
 
 // Station is a shortwave time signal. All are steered by atomic clocks.
