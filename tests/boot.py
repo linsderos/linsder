@@ -113,7 +113,7 @@ class Machine:
             if kvm:
                 cmd += ["-enable-kvm"]
             if a.uefi:
-                fw = ["/usr/share/OVMF/OVMF32_CODE_4M.secboot.fd", "/usr/share/OVMF/OVMF32_CODE_4M.fd"] if self.is32 else ["/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_CODE.fd"]
+                fw = ["/usr/share/OVMF/OVMF32_CODE_4M.fd"] if self.is32 else ["/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_CODE.fd"]
                 cmd += ["-machine", "q35", "-drive", f"if=pflash,format=raw,readonly=on,file={first(fw)}"]
             return cmd + stick + ["-device", "e1000,netdev=n"] + base
         if self.kind == "rpi":
