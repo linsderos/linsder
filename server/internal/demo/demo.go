@@ -11,6 +11,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/linsderos/linsder/server/internal/clock"
@@ -76,7 +77,7 @@ func signalLoop(ctx context.Context, cfg *config.Manager, orch *radio.Orchestrat
 			st.AddSignal(ev)
 		case "js8":
 			dial := config.HFBandFreqMHz(c.SDR.HFBand, "js8")
-			msgs := []string{"@ALLCALL CQ CQ CQ", "@ALLCALL WX HERE SUNNY 24C", "%s MSG SEE YOU ON 40M TONIGHT", "@HB HEARTBEAT KN41", "@ALLCALL SIGNAL REPORT -12 NEXT SKED 1800Z"}
+			msgs := []string{"@ALLCALL CQ CQ CQ", "@ALLCALL WX HERE SUNNY 24C", "%s MSG SEE YOU ON 40M TONIGHT", "@HB HEARTBEAT JO22", "@ALLCALL SIGNAL REPORT -12 NEXT SKED 1800Z"}
 			m := pick(r, msgs)
 			if m[0] == '%' {
 				m = fmt.Sprintf(m, pick(r, hfCalls))
@@ -100,11 +101,22 @@ func signalLoop(ctx context.Context, cfg *config.Manager, orch *radio.Orchestrat
 				st.AddSignal(ev)
 			}
 		case "acars":
-			texts := []string{"METAR EGLL 241150Z 18008KT 9999 SCT040 12/04 Q1021", "POS N5128.2W00027.0 FL370 ETA 1245", "REQUEST CLIMB FL390 TURB AHEAD", "DEPARTURE DELAY 15 MIN GATE B14", "RECEIVED"}
-			ts := float64(time.Now().UnixNano()) / 1e9
-			line := fmt.Sprintf(`{"timestamp":%.3f,"freq":131.725,"level":-%d,"label":"%s","tail":"%s","flight":"%s","text":%q}`,
-				ts, 10+r.Intn(20), pick(r, []string{"H1", "5Z", "SA", "_d"}),
-				pick(r, []string{"G-ABCD", "F-ABCD", "PH-ABC", "D-AIDA", "9H-AEA"}), pick(r, []string{"BA1234", "PC0551", "LH1380", "AF2012"}), pick(r, texts))
+			now := time.Now().UTC()
+			hm := now.Format("1504")
+			date := strings.ToUpper(now.Format("02Jan06"))
+			msgs := [][2]string{
+				{"5Z", "METAR EGLL " + now.Format("02") + "1150Z 18008KT 9999 SCT040 12/04 Q1021"},
+				{"5Z", "DEPARTURE DELAY 15 MIN GATE B14"}, {"5Z", "REQUEST CLIMB FL390 TURB AHEAD"},
+				{"16", hm + "30,37000," + now.Add(50*time.Minute).Format("1504") + ",  82,N 52.310 W  1.450"},
+				{"H1", "ABS001DA_        EGLLEDDF117\r\n 50900   3100" + hm + " 35000-54-265071X20NXW0130170000--"},
+				{"H1", "PLF 1 " + date + " " + hm + " G-ABCD BAW1234 EGLL/EDDF BCG59-U000-08E7 L 0900 " + date + "\r\nMSG 3420113 A " + hm + " " + date + " ER I 3 PL\r\nDB LEFT AHRU SENSOR\r\nOC " + hm + " " + date + " : " + hm + " " + date + "\r\nEOR"},
+				{"B9", "/EDDF.TI2/024EDDFAABC1"}, {"5U", "EGLL EDDF EHAM-FS"}, {"SA", "0EV" + hm + "05VS/"}, {"Q0", ""}, {"_d", ""},
+			}
+			m := msgs[r.Intn(len(msgs))]
+			plane := [][2]string{{"G-ABCD", "BA1234"}, {"EI-ABC", "FR0551"}, {"D-ABCD", "LH1380"}, {"F-ABCD", "AF2012"}}[r.Intn(4)]
+			line := fmt.Sprintf(`{"timestamp":%.3f,"freq":131.725,"level":-%d,"label":%q,"msgno":"M%02dA","tail":"%s","flight":"%s","text":%q}`,
+				float64(now.UnixNano())/1e9, 10+r.Intn(20), m[0], r.Intn(100),
+				plane[0], plane[1], m[1])
 			if ev, ok := decoders.ParseACARS(line, time.Now().UTC()); ok {
 				st.AddSignal(ev)
 			}

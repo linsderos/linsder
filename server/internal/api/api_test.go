@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/linsderos/linsder/server/internal/acars"
 	"github.com/linsderos/linsder/server/internal/auth"
 	"github.com/linsderos/linsder/server/internal/clock"
 	"github.com/linsderos/linsder/server/internal/config"
@@ -80,13 +81,13 @@ func TestLocked(t *testing.T) {
 	_ = r.cfg.Update(func(c *config.Config) { c.Security.PublicShowcase = false })
 	reads := []string{"/api/status", "/api/signals", "/api/aircraft", "/api/passes", "/api/stats", "/api/events", "/media/sat/a/b.png", "/api/time", "/api/clock",
 		"/api/satellites", "/api/satellites/live", "/api/satellites/25544/track", "/api/passes/x/path", "/api/sky", "/api/spaceweather", "/api/air",
-		"/api/export/signals.csv", "/api/export/aircraft.csv", "/api/config", "/api/logs", "/api/power"}
+		"/api/acars", "/api/range", "/api/export/signals.csv", "/api/export/aircraft.csv", "/api/config", "/api/logs", "/api/power"}
 	for _, p := range reads {
 		if c, _ := r.do("GET", p, "", false, nil); c != 401 {
 			t.Errorf("GET %s answered %d without a password", p, c)
 		}
 	}
-	writes := []string{"/api/clock/check", "/api/clock/listen", "/api/clock/stop", "/api/tle/check", "/api/spaceweather/refresh", "/api/air/reset-range",
+	writes := []string{"/api/clock/check", "/api/clock/listen", "/api/clock/stop", "/api/tle/check", "/api/spaceweather/refresh",
 		"/api/mode", "/api/password", "/api/tunnel/restart", "/api/system/reboot", "/api/system/shutdown", "/api/power/plan", "/api/power/cancel"}
 	_ = r.cfg.Update(func(c *config.Config) { c.Security.PublicShowcase = true })
 	for _, p := range writes {
@@ -200,5 +201,21 @@ func TestPagesAndExport(t *testing.T) {
 	}
 	if c, _ := r.do("POST", "/api/clock/listen", `{"station":"../x"}`, true, nil); c != 400 {
 		t.Errorf("listen bad %d", c)
+	}
+}
+
+func TestACARSRange(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	at := func(lat float64, errors string, hours int) acars.Message {
+		lon := -0.4
+		return acars.Message{Lat: &lat, Lon: &lon, Errors: errors, Time: now.Add(time.Duration(-hours) * time.Hour)}
+	}
+	since := now.Add(-24 * time.Hour)
+	far := []acars.Message{at(52.8, "", 1), at(53, "", 1), at(53.5, "", 1), at(54, "3", 1), at(54.2, "", 30), at(80, "", 1), {Time: now}}
+	if km := acarsRange(far, 51.5, -0.4, since); km < 220 || km > 225 {
+		t.Errorf("%v km: misread, old and impossible positions do not count", km)
+	}
+	if km := acarsRange([]acars.Message{at(51.6, "", 1), at(51.7, "", 1), at(54, "", 1)}, 51.5, -0.4, since); km != 0 {
+		t.Errorf("%v km from a single message", km)
 	}
 }

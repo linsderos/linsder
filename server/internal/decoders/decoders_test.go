@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/linsderos/linsder/server/internal/acars"
 )
 
 var now = time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
@@ -57,11 +59,11 @@ func TestParseJS8(t *testing.T) {
 }
 
 func TestParseAPRS(t *testing.T) {
-	ev, ok := ParseAPRS(`[0.4] TA1XYZ-9>APRS,WIDE1-1:!4101.10N/02857.20E>Mobile on 2m`, "aprs", 144.8, now)
-	if !ok || ev.Callsign != "TA1XYZ-9" || ev.Lat == nil || ev.Lon == nil {
+	ev, ok := ParseAPRS(`[0.4] G4XYZ-9>APRS,WIDE1-1:!5128.20N/00027.00W>Mobile on 2m`, "aprs", 144.8, now)
+	if !ok || ev.Callsign != "G4XYZ-9" || ev.Lat == nil || ev.Lon == nil {
 		t.Fatalf("%+v ok=%v", ev, ok)
 	}
-	if math.Abs(*ev.Lat-41.01833) > 0.001 || math.Abs(*ev.Lon-28.95333) > 0.001 {
+	if math.Abs(*ev.Lat-51.47) > 0.001 || math.Abs(*ev.Lon+0.45) > 0.001 {
 		t.Fatalf("pos %v %v", *ev.Lat, *ev.Lon)
 	}
 	ev, ok = ParseAPRS(`RS0ISS>APRS,TCPIP*:=5130.00N/00007.00W-ARISS`, "sat_aprs", 145.825, now)
@@ -101,15 +103,15 @@ func TestHostileText(t *testing.T) {
 
 func TestParseADSB(t *testing.T) {
 	raw := []byte(`{"now":1,"aircraft":[
-	 {"hex":"4BA123","flight":"THY5AB  ","alt_baro":35000,"gs":450.2,"track":270,"lat":41.5,"lon":29.5,"squawk":"7700","rssi":-18.2,"messages":120,"seen":1.5},
-	 {"hex":"4BA999","alt_baro":"ground","gs":0},
+	 {"hex":"400123","flight":"BAW5AB  ","alt_baro":35000,"gs":450.2,"track":270,"lat":52.0,"lon":0.4,"squawk":"7700","rssi":-18.2,"messages":120,"seen":1.5},
+	 {"hex":"400999","alt_baro":"ground","gs":0},
 	 {"flight":"nohex"}
 	]}`)
-	list, err := ParseADSB(raw, 41.0082, 28.9784, now)
+	list, err := ParseADSB(raw, 51.4779, -0.0015, now)
 	if err != nil || len(list) != 2 {
 		t.Fatalf("err=%v n=%d", err, len(list))
 	}
-	if !list[0].Emergency || list[0].Flight != "THY5AB" || list[0].AltFt != 35000 || list[0].DistKm < 50 {
+	if !list[0].Emergency || list[0].Flight != "BAW5AB" || list[0].AltFt != 35000 || list[0].DistKm < 50 {
 		t.Fatalf("%+v", list[0])
 	}
 	if list[1].AltFt != 0 {
@@ -128,24 +130,24 @@ func TestDistBearing(t *testing.T) {
 }
 
 func TestACARSDetails(t *testing.T) {
-	line := `{"timestamp":1798178580.5,"freq":131.725,"channel":1,"level":-21.3,"error":1,"mode":"2","label":"H1","block_id":"5","ack":false,"tail":".G-ABCD","flight":"BA1234","msgno":"D12A","text":"POS N4101.2E02857.0 FL370","depa":"EGLL","dsta":"EDDF","eta":"1245"}`
+	line := `{"timestamp":1798178580.5,"freq":131.725,"channel":1,"level":-21.3,"error":1,"mode":"2","label":"H1","block_id":"5","ack":false,"tail":".G-ABCD","flight":"BA1234","msgno":"D12A","text":"POS N5128.2W00027.0 FL370","depa":"EGLL","dsta":"EDDF","eta":"1245"}`
 	ev, ok := ParseACARS(line, time.Now())
 	if !ok || ev.Tail != "G-ABCD" || ev.Meta["from"] != "EGLL" || ev.Meta["to"] != "EDDF" || ev.Meta["errors"] != "1" {
 		t.Fatalf("%+v", ev)
 	}
-	if ev.Lat == nil || *ev.Lat < 41.019 || *ev.Lat > 41.021 || *ev.Lon < 28.949 || *ev.Lon > 28.951 {
+	if ev.Lat == nil || *ev.Lat < 51.469 || *ev.Lat > 51.471 || *ev.Lon < -0.451 || *ev.Lon > -0.449 {
 		t.Fatalf("position %v %v", ev.Lat, ev.Lon)
 	}
 	for text, want := range map[string][2]float64{
-		"N41012E028570,,":          {41.02, 28.95},
+		"N51282W000270,,":          {51.47, -0.45},
 		"POS S33.9500,W018.6000/X": {-33.95, -18.6},
 	} {
-		if la, lo, ok := acarsPosition(text); !ok || la-want[0] > 0.001 || want[0]-la > 0.001 || lo-want[1] > 0.001 || want[1]-lo > 0.001 {
+		if la, lo, ok := acars.Position(text); !ok || la-want[0] > 0.001 || want[0]-la > 0.001 || lo-want[1] > 0.001 || want[1]-lo > 0.001 {
 			t.Errorf("%q gave %v %v %v", text, la, lo, ok)
 		}
 	}
-	for _, text := range []string{"METAR EGLL 241150Z 18008KT", "N9999E99999", "FN1234/E12", "N4175.2E02857.0", ""} {
-		if _, _, ok := acarsPosition(text); ok {
+	for _, text := range []string{"METAR EGLL 241150Z 18008KT", "N9999E99999", "FN1234/E12", "N5175.2W00027.0", ""} {
+		if _, _, ok := acars.Position(text); ok {
 			t.Errorf("%q is not a position", text)
 		}
 	}

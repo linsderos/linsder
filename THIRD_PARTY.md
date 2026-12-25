@@ -40,6 +40,7 @@ Each package keeps its own licence. The main ones:
 | Data | From | Terms |
 | --- | --- | --- |
 | Coastlines and borders | [Natural Earth](https://www.naturalearthdata.com) | Public domain |
+| Meaning of coded aircraft messages | Notes and [decoder](https://github.com/airframesio/acars-decoder-typescript) of the [Airframes](https://airframes.io) project | MIT |
 | Airports | [OurAirports](https://ourairports.com/data/) | Public domain |
 | Satellite orbits | [CelesTrak](https://celestrak.org), Dr. T.S. Kelso | Free, with fair use |
 | Typeface | [Barlow](https://github.com/jpt/barlow) by Jeremy Tribby | SIL Open Font License 1.1 |

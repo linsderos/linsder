@@ -24,6 +24,7 @@ type SignalEvent struct {
 	Callsign    string            `json:"callsign"`
 	Target      string            `json:"target,omitempty"`
 	Message     string            `json:"message"`
+	Plain       string            `json:"plain,omitempty"` // the message in plain words, for coded ones
 	SNR         *float64          `json:"snr,omitempty"`
 	Grid        string            `json:"grid,omitempty"`
 	Lat         *float64          `json:"lat,omitempty"`
@@ -137,7 +138,8 @@ func New(dataDir string) (*Store, error) {
 		subs:        make(map[chan SSEMessage]struct{}),
 	}
 	s.loadFromDisk()
-	s.loadCoverage()
+	s.tr = tracks{trails: map[string][]TrailPoint{}, seen: map[string]*Seen{}}
+	s.loadRange()
 	return s, nil
 }
 

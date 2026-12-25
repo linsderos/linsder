@@ -3,11 +3,11 @@ package decoders
 import (
 	"encoding/json"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/linsderos/linsder/server/internal/acars"
 	"github.com/linsderos/linsder/server/internal/store"
 )
 
@@ -25,7 +25,8 @@ type acarsJSON struct {
 	BlockID   any             `json:"block_id"`
 	Ack       any             `json:"ack"`
 	MsgNo     string          `json:"msgno"`
-	End       bool            `json:"end"`
+	More      bool            `json:"end"` // true at the end of a block that is NOT the last one
+	Assembly  string          `json:"assstat"`
 	Depa      string          `json:"depa"`
 	Dsta      string          `json:"dsta"`
 	ETA       string          `json:"eta"`
@@ -38,40 +39,16 @@ type acarsJSON struct {
 	Libacars  json.RawMessage `json:"libacars"`
 }
 
-// Positions in ACARS text are written in several house styles. Each one here is
-// strict enough not to mistake other numbers for a place.
-var (
-	acarsMinRe = regexp.MustCompile(`([NS])\s?(\d{2})(\d{2})[.]?(\d)[ ,/]?([EW])\s?(\d{3})(\d{2})[.]?(\d)(?:\D|$)`) // N41012E028570, N4101.2E02857.0
-	acarsDecRe = regexp.MustCompile(`([NS])\s?(\d{2}\.\d{2,4})[ ,/]{0,2}([EW])\s?(\d{2,3}\.\d{2,4})(?:\D|$)`)       // N41.0123,E028.9512
-)
-
-// acarsPosition finds a position report in the text.
-func acarsPosition(text string) (lat, lon float64, ok bool) {
-	num := func(s string) float64 { v, _ := strconv.ParseFloat(s, 64); return v }
-	if m := acarsMinRe.FindStringSubmatch(text); m != nil {
-		mi, mo := num(m[3]+"."+m[4]), num(m[7]+"."+m[8])
-		if mi < 60 && mo < 60 {
-			lat, lon, ok = num(m[2])+mi/60, num(m[6])+mo/60, true
-			if m[1] == "S" {
-				lat = -lat
-			}
-			if m[5] == "W" {
-				lon = -lon
-			}
+// cleanBlock keeps the line breaks and outer spaces, because a long message comes in blocks that
+// are cut anywhere and are joined again later.
+func cleanBlock(s string) string {
+	s = strings.NewReplacer("\r\n", "\n", "\n\r", "\n", "\r", "\n").Replace(s)
+	return strings.Map(func(r rune) rune {
+		if (r < 32 && r != '\n') || r == 127 {
+			return ' '
 		}
-	} else if m := acarsDecRe.FindStringSubmatch(text); m != nil {
-		lat, lon, ok = num(m[2]), num(m[4]), true
-		if m[1] == "S" {
-			lat = -lat
-		}
-		if m[3] == "W" {
-			lon = -lon
-		}
-	}
-	if !ok || lat < -90 || lat > 90 || lon < -180 || lon > 180 {
-		return 0, 0, false
-	}
-	return lat, lon, true
+		return r
+	}, s)
 }
 
 // ParseACARS handles JSON lines from `acarsdec -o 4`.
@@ -89,8 +66,8 @@ func ParseACARS(line string, fallback time.Time) (store.SignalEvent, bool) {
 		sec := math.Floor(a.Timestamp)
 		at = time.Unix(int64(sec), int64((a.Timestamp-sec)*1e9)).UTC()
 	}
-	text := strings.TrimSpace(cleanText(a.Text))
-	if text == "" && a.Label == "" && a.Flight == "" {
+	text := cleanBlock(a.Text)
+	if strings.TrimSpace(text) == "" && a.Label == "" && a.Flight == "" {
 		return store.SignalEvent{}, false
 	}
 	ev := store.SignalEvent{
@@ -103,7 +80,7 @@ func ParseACARS(line string, fallback time.Time) (store.SignalEvent, bool) {
 		Label:     strings.TrimSpace(cleanText(a.Label)),
 		Message:   text,
 	}
-	if ev.Message == "" {
+	if strings.TrimSpace(ev.Message) == "" {
 		ev.Message = "(label " + ev.Label + ", no text)"
 	}
 	if a.Level != 0 {
@@ -125,6 +102,12 @@ func ParseACARS(line string, fallback time.Time) (store.SignalEvent, bool) {
 	put("wheels_on", a.WheelsOn)
 	put("number", a.MsgNo)
 	put("sublabel", a.Sublabel)
+	if a.More {
+		meta["more"] = "1"
+	}
+	if a.Assembly == "complete" && len(a.MsgNo) == 4 && a.MsgNo[3] != 'A' {
+		meta["whole"] = "1" // acarsdec had all blocks and printed the complete text
+	}
 	if a.Error > 0 {
 		meta["errors"] = strconv.Itoa(a.Error)
 	}
@@ -134,9 +117,10 @@ func ParseACARS(line string, fallback time.Time) (store.SignalEvent, bool) {
 	if len(meta) > 0 {
 		ev.Meta = meta
 	}
-	if lat, lon, ok := acarsPosition(text); ok {
+	if lat, lon, ok := acars.Position(text); ok {
 		ev.Lat, ev.Lon = &lat, &lon
 	}
+	ev.Plain = acars.Plain(ev)
 	return ev, true
 }
 

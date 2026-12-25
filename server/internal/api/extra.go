@@ -10,12 +10,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/linsderos/linsder/server/internal/acars"
 	"github.com/linsderos/linsder/server/internal/astro"
 	"github.com/linsderos/linsder/server/internal/clock"
 	"github.com/linsderos/linsder/server/internal/config"
+	"github.com/linsderos/linsder/server/internal/decoders"
 	"github.com/linsderos/linsder/server/internal/power"
 	"github.com/linsderos/linsder/server/internal/sats"
 	"github.com/linsderos/linsder/server/internal/spacewx"
+	"github.com/linsderos/linsder/server/internal/store"
 )
 
 // Extras are the services behind the sky, clock and space weather pages.
@@ -46,7 +49,7 @@ func (s *Server) extraRoutes(mux *http.ServeMux) {
 	admin("POST /api/spaceweather/refresh", s.handleWeatherRefresh)
 
 	read("GET /api/air", s.handleAir)
-	admin("POST /api/air/reset-range", s.handleRangeReset)
+	read("GET /api/range", s.handleRange)
 	read("GET /api/export/signals.csv", s.handleExportSignals)
 	read("GET /api/export/aircraft.csv", s.handleExportAircraft)
 	s.powerRoutes(read, admin)
@@ -268,9 +271,34 @@ func (s *Server) handleAir(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.st.AirDetail())
 }
 
-func (s *Server) handleRangeReset(w http.ResponseWriter, r *http.Request) {
-	s.st.ResetCoverage()
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+// handleRange tells how far the station hears, for today or the last days.
+func (s *Server) handleRange(w http.ResponseWriter, r *http.Request) {
+	days, err := strconv.Atoi(r.URL.Query().Get("days"))
+	if err != nil || days < 1 || days > store.RangeDays {
+		days = 7
+	}
+	st := s.cfg.Get().Station
+	since := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 1-days)
+	writeJSON(w, http.StatusOK, s.st.Range(days, acarsRange(s.acarsMessages(), st.Lat, st.Lon, since)))
+}
+
+// acarsRange is the distance of the farthest aircraft that told its position by ACARS.
+// One message could be misread, so at least three have to come from more than half as far.
+func acarsRange(list []acars.Message, lat, lon float64, since time.Time) float64 {
+	var all []float64
+	for _, m := range list {
+		if m.Lat == nil || m.Lon == nil || (m.Errors != "" && m.Errors != "0") || m.Time.Before(since) {
+			continue
+		}
+		if km, _ := decoders.DistBearing(lat, lon, *m.Lat, *m.Lon); km < 700 { // beyond any horizon
+			all = append(all, km)
+		}
+	}
+	sort.Float64s(all)
+	if n := len(all); n >= 3 && all[n-3] > all[n-1]/2 {
+		return all[n-1]
+	}
+	return 0
 }
 
 // ---------- export ----------
@@ -298,7 +326,7 @@ func (s *Server) handleExportSignals(w http.ResponseWriter, r *http.Request) {
 		}
 		return strconv.FormatFloat(*v, 'f', digits, 64)
 	}
-	_ = out.Write([]string{"time_utc", "mode", "freq_mhz", "from", "to", "message", "snr", "grid", "lat", "lon", "flight", "tail", "label", "details"})
+	_ = out.Write([]string{"time_utc", "mode", "freq_mhz", "from", "to", "message", "snr", "grid", "lat", "lon", "flight", "tail", "label", "plain", "details"})
 	for _, e := range s.st.GetSignals(r.URL.Query().Get("mode"), false, 1500) {
 		var meta []string
 		for k, v := range e.Meta {
@@ -308,7 +336,7 @@ func (s *Server) handleExportSignals(w http.ResponseWriter, r *http.Request) {
 		}
 		sort.Strings(meta)
 		_ = out.Write([]string{e.Timestamp.UTC().Format(time.RFC3339), e.Mode, strconv.FormatFloat(e.FreqMHz, 'f', 4, 64), cell(e.Callsign), cell(e.Target),
-			cell(e.Message), num(e.SNR, 1), cell(e.Grid), num(e.Lat, 4), num(e.Lon, 4), cell(e.Flight), cell(e.Tail), cell(e.Label), cell(strings.Join(meta, "; "))})
+			cell(e.Message), num(e.SNR, 1), cell(e.Grid), num(e.Lat, 4), num(e.Lon, 4), cell(e.Flight), cell(e.Tail), cell(e.Label), cell(e.Plain), cell(strings.Join(meta, "; "))})
 	}
 	out.Flush()
 }

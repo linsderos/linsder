@@ -28,8 +28,8 @@ const room = (share) => innerWidth <= 800 ? Math.max(300, innerWidth - 60) : Mat
 
 // Lines over one shared axis. series: [{name, color, pts: [[x, y]…]}]. A missing value (null)
 // or a hole wider than gap breaks the line.
-export function lineChart({ series, x0, x1, y0, y1, xTicks, yTicks, fmtX, fmtY, marks = [], label, base, gap = Infinity }) {
-  const W = room(1), H = innerWidth <= 800 ? 210 : 270, L = 38, Rr = 12, T = 12, B = 26;
+export function lineChart({ series, x0, x1, y0, y1, xTicks, yTicks, fmtX, fmtY, marks = [], label, base, gap = Infinity, share = 1, height = 270 }) {
+  const W = room(share), H = innerWidth <= 800 ? Math.min(210, height) : height, L = 38, Rr = 12, T = 12, B = 26;
   const X = (v) => L + (v - x0) / (x1 - x0) * (W - L - Rr), Y = (v) => T + (y1 - v) / (y1 - y0) * (H - T - B);
   const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, class: "svg-chart", role: "img", "aria-label": label });
   if (base !== undefined) svg.append(s("rect", { x: L, y: Y(base), width: W - L - Rr, height: Math.max(0, H - B - Y(base)), fill: "rgba(2,5,12,0.35)" }));
@@ -96,18 +96,47 @@ export function skyPlot(arcs, dots, label) {
   return svg;
 }
 
-// How far the station has heard in each direction.
-export function rangePlot(sectors, label) {
-  const top = Math.max(50, ...sectors), step = top > 300 ? 100 : top > 120 ? 50 : 25, max = Math.ceil(top / step) * step;
-  const svg = s("svg", { viewBox: "-118 -118 236 236", class: "sky-plot", role: "img", "aria-label": label });
-  for (let r = step; r <= max; r += step) svg.append(s("circle", { r: r / max * 100, class: r === max ? "sky-edge" : "sky-ring" }), s("text", { x: 3, y: -r / max * 100 + 10, class: "sky-text" }, r + " km"));
-  for (const [t, x, y] of [["N", 0, -106], ["E", 109, 4], ["S", 0, 114], ["W", -109, 4]]) svg.append(s("text", { x, y, class: "axis-text", "text-anchor": "middle" }, t));
-  sectors.forEach((km, i) => {
-    if (!km) return;
-    const r = km / max * 100, a = (i * 10 - 89.3) * Math.PI / 180, b = (i * 10 - 80.7) * Math.PI / 180;
-    svg.append(s("path", { d: `M0 0L${r * Math.cos(a)} ${r * Math.sin(a)}A${r} ${r} 0 0 1 ${r * Math.cos(b)} ${r * Math.sin(b)}Z`, fill: "#4FD1C5", "fill-opacity": 0.55 }, s("title", null, `${i * 10}° to ${i * 10 + 10}°: ${km} km`)));
-  });
-  return svg;
+// Where aircraft were received, seen from the station: each field is a direction and a distance,
+// brighter with more positions. The light line is the farthest position in each direction.
+const HEAT = ["#1D5C61", "#2A7F7E", "#3CA49C", "#5CCBBF", "#A6F0E6"];
+export function rangeChart({ far, rings: edges, cells: counts }, label) {
+  const size = Math.min(440, innerWidth - 60), R = size / 2 - 22, top = Math.max(10, ...far);
+  const step = [5, 10, 20, 25, 50, 100].find((q) => top / q <= 5) || 200, max = Math.ceil(top / step) * step;
+  // Rings that would be thinner than 8 pixels are drawn as one.
+  const rings = [], of = [];
+  edges.forEach((e, k) => { of[k] = rings.length; if ((e - (rings[rings.length - 1] || 0)) / max * R >= 8 || k === edges.length - 1) rings.push(e); });
+  const cells = counts.map((row) => row.reduce((sum, n, k) => { sum[of[k]] += n; return sum; }, rings.map(() => 0)));
+  // Five steps with equally many fields each, so that differences show whatever the traffic.
+  const all = cells.flat().filter(Boolean).sort((a, b) => a - b), shade = (n) => HEAT[Math.min(4, Math.floor(all.indexOf(n) / all.length * 5))];
+  const P = (km, deg) => { const r = km / max * R, a = (deg - 90) * Math.PI / 180; return (r * Math.cos(a)).toFixed(1) + " " + (r * Math.sin(a)).toFixed(1); };
+  const arc = (km, a, b, back) => { const r = (km / max * R).toFixed(1); return `A${r} ${r} 0 0 ${back ? 0 : 1} ${P(km, b)}`; };
+  const field = (a, b, i) => `M${P(a, i * 10)}L${P(b, i * 10)}${arc(b, i * 10, i * 10 + 10)}L${P(a, i * 10 + 10)}${a ? arc(a, i * 10 + 10, i * 10, true) : ""}Z`;
+  const svg = s("svg", { viewBox: `${-size / 2} ${-size / 2} ${size} ${size}`, class: "range-plot", role: "img", "aria-label": label });
+  svg.append(s("circle", { r: R, class: "sky-edge" }));
+  far.forEach((f, i) => rings.forEach((edge, r) => {
+    const from = r ? rings[r - 1] : 0, n = cells[i][r];
+    if (n && f > from) svg.append(s("path", { d: field(from, Math.min(edge, f), i), fill: shade(n), class: "range-cell" }));
+  }));
+  for (let km = step; km < max; km += step) svg.append(s("circle", { r: km / max * R, class: "range-ring" }));
+  let line = "";
+  far.forEach((f, i) => { if (f) line += (far[(i + 35) % 36] && i ? "L" : "M") + P(f, i * 10) + arc(f, i * 10, i * 10 + 10); });
+  if (far[0] && far[35]) line += "L" + P(far[0], 0);
+  svg.append(s("path", { d: line, class: "range-line" }), s("circle", { r: 3.5, fill: "#FFB44C" }));
+  for (let km = step; km <= max; km += step) { const [x, y] = P(km, 45).split(" "); svg.append(s("text", { x, y: +y + 4, class: "axis-text halo", "text-anchor": "middle" }, km === max ? km + " km" : km)); }
+  for (const [t, x, y] of [["N", 0, -R - 7], ["E", R + 11, 4], ["S", 0, R + 17], ["W", -R - 12, 4]]) svg.append(s("text", { x, y, class: "axis-text", "text-anchor": "middle" }, t));
+  const mark = s("path", { class: "range-mark", visibility: "hidden" }), box = tipBox(svg);
+  svg.append(mark);
+  const read = (e) => {
+    const q = svg.getBoundingClientRect(), x = (e.clientX - q.left) / q.width * size - size / 2, y = (e.clientY - q.top) / q.height * size - size / 2, km = Math.hypot(x, y) / R * max;
+    if (km > max) { box.hide(); mark.setAttribute("visibility", "hidden"); return; }
+    const i = Math.floor((Math.atan2(x, -y) * 180 / Math.PI + 360) % 360 / 10) % 36, r = rings.findIndex((v) => km <= v), n = cells[i][r];
+    mark.setAttribute("d", field(0, max, i)); mark.setAttribute("visibility", "visible");
+    box.show([`Direction ${i * 10}° to ${i * 10 + 10}°`, far[i] ? `Farthest ${far[i]} km` : "Nothing heard", `${r ? rings[r - 1] : 0} to ${rings[r]} km: ${n.toLocaleString("en-GB")} position${n === 1 ? "" : "s"}`], e.clientX - q.left, e.clientY - q.top);
+  };
+  svg.addEventListener("pointermove", read); svg.addEventListener("pointerdown", read);
+  svg.addEventListener("pointerleave", () => mark.setAttribute("visibility", "hidden"));
+  box.append(h("div", { class: "legend range-legend" }, h("span", null, "Positions: few ", HEAT.map((c) => h("i", { class: "swatch", style: { background: c } })), " many"), h("span", null, h("i", { style: { background: "#E7E1D3" } }), "Farthest")));
+  return box;
 }
 
 // The moon as it looks now. angle: 0 new, 180 full.

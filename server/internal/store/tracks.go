@@ -1,10 +1,7 @@
 package store
 
 import (
-	"encoding/json"
 	"math"
-	"os"
-	"path/filepath"
 	"sort"
 	"time"
 )
@@ -28,15 +25,6 @@ type Seen struct {
 	MaxDist float64   `json:"max_dist"`
 }
 
-// Coverage is the farthest position heard in each 10° sector, in km.
-type Coverage struct {
-	Since   time.Time   `json:"since"`
-	Sectors [36]float64 `json:"sectors"`
-	Best    float64     `json:"best"`
-	BestHex string      `json:"best_flight"`
-	BestAt  *time.Time  `json:"best_at,omitempty"`
-}
-
 const (
 	trailMax  = 180
 	trailKeep = 12 * time.Minute
@@ -46,24 +34,12 @@ const (
 )
 
 type tracks struct {
-	trails   map[string][]TrailPoint
-	seen     map[string]*Seen
-	seenDay  int
-	coverage Coverage
-	dirty    bool
-	saved    time.Time
-}
-
-func (s *Store) coveragePath() string { return filepath.Join(s.dbDir, "coverage.json") }
-
-func (s *Store) loadCoverage() {
-	s.tr = tracks{trails: map[string][]TrailPoint{}, seen: map[string]*Seen{}}
-	if raw, err := os.ReadFile(s.coveragePath()); err == nil {
-		_ = json.Unmarshal(raw, &s.tr.coverage)
-	}
-	if s.tr.coverage.Since.Year() < 2026 {
-		s.tr.coverage = Coverage{}
-	}
+	trails  map[string][]TrailPoint
+	seen    map[string]*Seen
+	seenDay int
+	days    []*rangeDay // oldest first
+	dirty   *rangeDay   // not saved yet
+	saved   time.Time
 }
 
 // follow updates trails, today's list and range from fresh aircraft. s.mu is held.
@@ -101,21 +77,6 @@ func (s *Store) follow(list []Aircraft, now time.Time) {
 				e.MinDist = a.DistKm
 			}
 			e.MaxDist = math.Max(e.MaxDist, a.DistKm)
-			c := &s.tr.coverage
-			if c.Since.IsZero() {
-				c.Since = now
-			}
-			if i := int(a.Bearing/10) % 36; i >= 0 && a.DistKm > c.Sectors[i] {
-				c.Sectors[i] = math.Round(a.DistKm*10) / 10
-				s.tr.dirty = true
-			}
-			if a.DistKm > c.Best {
-				t := now
-				c.Best, c.BestHex, c.BestAt = math.Round(a.DistKm*10)/10, e.Flight, &t
-				if c.BestHex == "" {
-					c.BestHex = a.Hex
-				}
-			}
 		}
 		t := s.tr.trails[a.Hex]
 		p := TrailPoint{T: now.Unix(), Lat: math.Round(*a.Lat*1e4) / 1e4, Lon: math.Round(*a.Lon*1e4) / 1e4, Alt: a.AltFt}
@@ -126,6 +87,12 @@ func (s *Store) follow(list []Aircraft, now time.Time) {
 				continue
 			}
 		}
+		day := s.rangeToday(now)
+		if s.tr.dirty != nil && s.tr.dirty != day { // midnight: close the day before
+			_ = s.saveRange(s.tr.dirty)
+		}
+		day.add(a, now)
+		s.tr.dirty = day
 		if t = append(t, p); len(t) > trailMax {
 			t = t[len(t)-trailMax:]
 		}
@@ -136,14 +103,20 @@ func (s *Store) follow(list []Aircraft, now time.Time) {
 			delete(s.tr.trails, k)
 		}
 	}
-	if s.tr.dirty && now.Sub(s.tr.saved) > 5*time.Minute { // spare the USB stick
-		s.tr.dirty, s.tr.saved = false, now
-		if raw, err := json.Marshal(s.tr.coverage); err == nil {
-			tmp := s.coveragePath() + ".tmp"
-			if os.WriteFile(tmp, raw, 0o644) == nil {
-				_ = os.Rename(tmp, s.coveragePath())
-			}
+	if s.tr.dirty != nil && now.Sub(s.tr.saved) > 10*time.Minute { // spare the USB stick
+		if s.saveRange(s.tr.dirty) == nil {
+			s.tr.dirty = nil
 		}
+		s.tr.saved = now
+	}
+}
+
+// Flush saves what is only written now and then. Call it when the program ends.
+func (s *Store) Flush() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tr.dirty != nil && s.saveRange(s.tr.dirty) == nil {
+		s.tr.dirty = nil
 	}
 }
 
@@ -160,15 +133,14 @@ func (s *Store) dropOldest() {
 
 // AirDetail is what the aircraft page loads next to the live list.
 type AirDetail struct {
-	Trails   map[string][]TrailPoint `json:"trails"`
-	Seen     []Seen                  `json:"seen"`
-	Coverage Coverage                `json:"coverage"`
+	Trails map[string][]TrailPoint `json:"trails"`
+	Seen   []Seen                  `json:"seen"`
 }
 
 func (s *Store) AirDetail() AirDetail {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	d := AirDetail{Trails: make(map[string][]TrailPoint, len(s.tr.trails)), Seen: make([]Seen, 0, len(s.tr.seen)), Coverage: s.tr.coverage}
+	d := AirDetail{Trails: make(map[string][]TrailPoint, len(s.tr.trails)), Seen: make([]Seen, 0, len(s.tr.seen))}
 	for k, t := range s.tr.trails {
 		d.Trails[k] = append([]TrailPoint(nil), t...)
 	}
@@ -177,13 +149,4 @@ func (s *Store) AirDetail() AirDetail {
 	}
 	sort.Slice(d.Seen, func(i, j int) bool { return d.Seen[i].Last.After(d.Seen[j].Last) })
 	return d
-}
-
-// ResetCoverage starts the range record again (after moving the antenna).
-func (s *Store) ResetCoverage() {
-	s.mu.Lock()
-	s.tr.coverage = Coverage{Since: time.Now().UTC()}
-	s.tr.dirty = false
-	s.mu.Unlock()
-	_ = os.Remove(s.coveragePath())
 }

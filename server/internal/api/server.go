@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -20,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/linsderos/linsder/server/internal/acars"
 	"github.com/linsderos/linsder/server/internal/auth"
 	"github.com/linsderos/linsder/server/internal/clock"
 	"github.com/linsderos/linsder/server/internal/config"
@@ -46,6 +48,10 @@ type Server struct {
 	demo    bool
 	x       Extras
 	sky     skyCache
+
+	acarsMu   sync.Mutex
+	acarsKey  string
+	acarsRead []acars.Message
 
 	sysMu   sync.RWMutex
 	sysData sysinfo.Status
@@ -137,6 +143,7 @@ func (s *Server) Handler() http.Handler {
 	// Read endpoints (open when public showcase is enabled; otherwise auth required)
 	mux.HandleFunc("GET /api/status", s.requireRead(s.handleStatus))
 	mux.HandleFunc("GET /api/signals", s.requireRead(s.handleSignals))
+	mux.HandleFunc("GET /api/acars", s.requireRead(s.handleACARS))
 	mux.HandleFunc("GET /api/aircraft", s.requireRead(s.handleAircraft))
 	mux.HandleFunc("GET /api/passes", s.requireRead(s.handlePasses))
 	mux.HandleFunc("GET /api/stats", s.requireRead(s.handleStats))
@@ -316,7 +323,32 @@ func (s *Server) handleSignals(w http.ResponseWriter, r *http.Request) {
 	if limit > 500 {
 		limit = 500
 	}
-	writeJSON(w, http.StatusOK, s.st.GetSignals(mode, interesting, limit))
+	list := s.st.GetSignals(mode, interesting, limit)
+	for i := range list { // messages stored by an older version have no plain text yet
+		if list[i].Mode == "acars" && list[i].Plain == "" {
+			list[i].Plain = acars.Plain(list[i])
+		}
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+// handleACARS gives the airliner messages put together from their parts and explained.
+func (s *Server) handleACARS(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.acarsMessages())
+}
+
+func (s *Server) acarsMessages() []acars.Message {
+	list := s.st.GetSignals("acars", false, 500)
+	key := "none"
+	if len(list) > 0 {
+		key = list[0].ID + list[len(list)-1].ID
+	}
+	s.acarsMu.Lock()
+	defer s.acarsMu.Unlock()
+	if key != s.acarsKey { // reading them all takes a tenth of a second on a slow computer
+		s.acarsKey, s.acarsRead = key, acars.Read(list)
+	}
+	return s.acarsRead
 }
 
 func (s *Server) handleAircraft(w http.ResponseWriter, r *http.Request) {
@@ -612,6 +644,7 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 
 	sdrChanged := patch.SDR != nil
 	tunnelChanged := patch.Tunnel != nil
+	was := s.cfg.Get().Station
 
 	err := s.cfg.Update(func(c *config.Config) {
 		if patch.Station != nil {
@@ -744,6 +777,9 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
+	}
+	if is := s.cfg.Get().Station; math.Hypot(is.Lat-was.Lat, is.Lon-was.Lon) > 0.02 {
+		s.st.ForgetRange() // the distances were measured from another place
 	}
 	if sdrChanged {
 		s.orch.Restart()

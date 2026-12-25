@@ -47,7 +47,7 @@ function tick() {
 
 /* ---------- signals ---------- */
 let mode = "all", good = false, find = "", body, more;
-const match = (e) => (mode === "all" || e.mode === mode) && (!good || e.interesting) && (!find || [e.callsign, e.target, e.message, e.flight, e.tail, e.grid].join(" ").toLowerCase().includes(find));
+const match = (e) => (mode === "all" || e.mode === mode) && (!good || e.interesting) && (!find || [e.callsign, e.target, e.message, e.plain, e.flight, e.tail, e.grid].join(" ").toLowerCase().includes(find));
 
 export function where(e) {
   const st = station();
@@ -62,7 +62,7 @@ function signals(flash) {
     h("td", { class: "time-cell" }, dayKey(e.timestamp) === dayKey(now()) ? hms(e.timestamp) : stamp(e.timestamp)),
     h("td", null, badge(e.mode)),
     h("td", { class: "call-cell" }, e.flight || e.callsign || "–"),
-    h("td", { class: "msg-cell" }, e.message, e.interesting && e.reason && h("div", { class: "reason-tag" }, "★ " + e.reason)),
+    h("td", { class: "msg-cell", title: e.plain ? e.message : null }, e.plain || e.message, e.interesting && e.reason && h("div", { class: "reason-tag" }, "★ " + e.reason)),
     h("td", { class: "num" }, e.snr == null ? "–" : num(e.snr) + " dB"),
     h("td", { class: "num" }, where(e) || e.grid || "–"),
     h("td", { class: "num" }, e.freq_mhz ? e.freq_mhz.toFixed(3) : "–"))));

@@ -19,7 +19,7 @@ Linsder loads into memory and keeps settings, pictures and logs on the stick. It
 | Signal | Frequency | What you get |
 | --- | --- | --- |
 | Aircraft (ADS-B) | 1090 MHz | Offline map with height, speed, trails, reception range and emergency codes |
-| Aircraft text (ACARS) | about 131 MHz | Messages between airliners and the ground, with positions where they are given |
+| Aircraft text (ACARS) | about 131 MHz | Messages between airliners and the ground. Long ones are joined from their parts, and most coded ones are put into plain words: positions, measured weather, requests, fault reports |
 | Weather satellites | 137.9 MHz | Automatic recordings of Meteor-M2 3 and 4, with coastlines drawn over the picture |
 | APRS | 144.8 or 144.39 MHz, 145.825 MHz | Positions and messages from ham stations, direct and through satellites |
 | FT8 and JS8 | shortwave | Weak signals from far away. JS8 is experimental |
