@@ -1,0 +1,229 @@
+#!/sbin/openrc-run
+description="Mount or safely create persistent LINSDERDATA partition on the Linsder stick or SD card"
+
+depend() {
+    need localmount
+    before linsderd
+}
+
+log_msg() {
+    einfo "$1"
+    echo "$1" >> /var/log/linsder-data.log 2>/dev/null || true
+}
+
+ensure_data_dirs() {
+    mkdir -p /data/config /data/db /data/satdump /data/tle
+}
+
+mount_tmpfs_fallback() {
+    log_msg "Falling back to tmpfs for /data: $1"
+    mkdir -p /data
+    mount -t tmpfs -o size=256m,mode=0755 tmpfs /data || true
+    ensure_data_dirs
+}
+
+fsck_and_mount() {
+    dev="$1"
+    if command -v e2fsck >/dev/null 2>&1; then
+        e2fsck -p "$dev" >> /var/log/linsder-data.log 2>&1 || true
+    fi
+    if mount -t ext4 -o noatime "$dev" /data 2>> /var/log/linsder-data.log; then
+        ensure_data_dirs
+        return 0
+    fi
+    return 1
+}
+
+find_boot_disk() {
+    # Locate ONLY the device holding both .alpine-release and linsder.marker.
+    for mdir in /media/*; do
+        [ -d "$mdir" ] || continue
+        if [ -f "$mdir/.alpine-release" ] && [ -f "$mdir/linsder.marker" ]; then
+            dev=$(awk -v m="$mdir" '$2==m {print $1; exit}' /proc/mounts)
+            [ -n "$dev" ] || continue
+            part=$(basename "$dev")
+            case "$part" in
+                sd*[0-9]|vd*[0-9]|nvme*p[0-9]*|mmcblk*p[0-9]*)
+                    parent=$(basename "$(dirname "$(readlink -f "/sys/class/block/$part")")")
+                    if [ -n "$parent" ] && [ -b "/dev/$parent" ]; then
+                        echo "/dev/$parent"
+                        return 0
+                    fi
+                    ;;
+                *)
+                    if [ -b "/dev/$part" ]; then
+                        echo "/dev/$part"
+                        return 0
+                    fi
+                    ;;
+            esac
+        fi
+    done
+    return 1
+}
+
+# Print "<slot> <type_hex> <start_lba> <count>" for every non-empty MBR partition entry.
+list_mbr_parts() {
+    disk="$1"
+    dd if="$disk" bs=512 count=1 2>/dev/null | od -An -tu1 -v | awk '
+    {
+        for (i = 1; i <= NF; i++) b[n++] = $i
+    }
+    END {
+        if (n < 512 || b[510] != 85 || b[511] != 170) exit 0
+        for (p = 0; p < 4; p++) {
+            o = 446 + p * 16
+            t = b[o + 4]
+            s = b[o+8] + b[o+9]*256 + b[o+10]*65536 + b[o+11]*16777216
+            c = b[o+12] + b[o+13]*256 + b[o+14]*65536 + b[o+15]*16777216
+            if (t != 0 || c > 0) printf "%d 0x%02x %d %d\n", p + 1, t, s, c
+        }
+    }'
+}
+
+try_loop_mount_data() {
+    disk="$1"
+    modprobe loop 2>/dev/null || true
+    mdev -s 2>/dev/null || true
+    rm -f /run/linsderdata-loop
+    # Scan only Linux (0x83) partitions >= 512 MiB (1048576 sectors) on the boot USB disk.
+    list_mbr_parts "$disk" | while IFS=' ' read -r slot ptype start cnt; do
+        [ "$ptype" = "0x83" ] || continue
+        [ "$cnt" -ge 1048576 ] 2>/dev/null || continue
+        off=$((start * 512))
+        ldev=$(losetup -f 2>/dev/null || true)
+        [ -n "$ldev" ] || continue
+        if ! losetup -o "$off" "$ldev" "$disk" 2>> /var/log/linsder-data.log; then
+            continue
+        fi
+        info=$(blkid "$ldev" 2>/dev/null || true)
+        case "$info" in
+            *'LABEL="LINSDERDATA"'*'TYPE="ext4"'*|*'TYPE="ext4"'*'LABEL="LINSDERDATA"'*)
+                if fsck_and_mount "$ldev"; then
+                    echo "$ldev" > /run/linsderdata-loop
+                    log_msg "Mounted persistent LINSDERDATA via ${ldev}->${disk}@${off} (slot ${slot})"
+                    exit 0
+                fi
+                ;;
+        esac
+        losetup -d "$ldev" 2>/dev/null || true
+    done
+    grep -q ' /data ' /proc/mounts
+}
+
+start() {
+    mkdir -p /data
+    if grep -q ' /data ' /proc/mounts; then
+        return 0
+    fi
+
+    # 1. Existing labeled data partition (direct mount when whole disk is not held by iso9660)?
+    dev=$(blkid -L LINSDERDATA 2>/dev/null || true)
+    if [ -n "$dev" ] && [ -b "$dev" ]; then
+        if fsck_and_mount "$dev"; then
+            log_msg "Mounted persistent storage $dev at /data"
+            return 0
+        fi
+    fi
+
+    # 2. Locate ONLY the Linsder boot USB stick (never touches internal HDD).
+    disk=$(find_boot_disk || true)
+    if [ -z "$disk" ]; then
+        mount_tmpfs_fallback "boot USB marker not found (never touches internal HDD)"
+        return 0
+    fi
+
+    # 3. Loop-offset read-write bypass for Linux 6.x EBUSY when whole disk /dev/sda
+    #    is already mounted as /media/sda (iso9660).
+    if try_loop_mount_data "$disk"; then
+        return 0
+    fi
+
+    # 4. First boot: create LINSDERDATA ONLY on the Linsder boot USB stick.
+    disk_name=$(basename "$disk")
+    total_sectors=$(cat "/sys/class/block/$disk_name/size" 2>/dev/null || echo 0)
+    used_slots=0
+    last_end=0
+    while IFS=' ' read -r slot ptype start cnt; do
+        [ -n "$slot" ] || continue
+        used_slots=$((used_slots + 1))
+        pe=$((start + cnt))
+        [ "$pe" -gt "$last_end" ] && last_end="$pe"
+    done <<EOF
+$(list_mbr_parts "$disk")
+EOF
+
+    if [ "$used_slots" -ge 4 ]; then
+        mount_tmpfs_fallback "all 4 MBR primary partition slots are in use on $disk (no LINSDERDATA found)"
+        return 0
+    fi
+
+    # Align start up to 2048-sector (1 MiB) boundary and size down to 8-sector (4 KiB) boundary.
+    new_start=$(( ((last_end + 2047) / 2048) * 2048 ))
+    avail=$((total_sectors - new_start))
+    new_count=$(( (avail / 8) * 8 ))
+    # Require at least 1 GiB (2097152 sectors of 512 bytes).
+    if [ "$new_count" -lt 2097152 ]; then
+        mount_tmpfs_fallback "less than 1 GiB free on $disk"
+        return 0
+    fi
+
+    ebegin "Creating persistent LINSDERDATA partition on $disk"
+    before_list=$(ls /dev/"${disk_name}"* 2>/dev/null | sort || true)
+    if ! printf '%d,%d,83\n' "$new_start" "$new_count" | sfdisk --no-reread --no-tell-kernel --append "$disk" >/tmp/linsder-sfdisk.log 2>&1; then
+        eend 1 "sfdisk failed"
+        mount_tmpfs_fallback "sfdisk failed on $disk"
+        return 0
+    fi
+    partx -a "$disk" >/dev/null 2>&1 || partx -u "$disk" >/dev/null 2>&1 || true
+    mdev -s 2>/dev/null || true
+    sleep 2
+    after_list=$(ls /dev/"${disk_name}"* 2>/dev/null | sort || true)
+    new_part=""
+    for p in $after_list; do
+        if ! printf '%s\n' "$before_list" | grep -qx "$p"; then
+            new_part="$p"
+        fi
+    done
+
+    blocks_4k=$((new_count / 8))
+    if [ -n "$new_part" ] && [ -b "$new_part" ]; then
+        if mkfs.ext4 -F -q -b 4096 -m 1 -L LINSDERDATA "$new_part" "$blocks_4k" >/tmp/linsder-mkfs.log 2>&1 \
+            && fsck_and_mount "$new_part"; then
+            log_msg "Created and mounted persistent LINSDERDATA on $new_part"
+            eend 0
+            return 0
+        fi
+    fi
+
+    # Fallback: format and mount via read-write loop offset (bypasses Linux 6.x EBUSY).
+    modprobe loop 2>/dev/null || true
+    ldev=$(losetup -f 2>/dev/null || true)
+    off=$((new_start * 512))
+    if [ -n "$ldev" ] && losetup -o "$off" "$ldev" "$disk" 2>>/tmp/linsder-mkfs.log; then
+        if mkfs.ext4 -F -q -b 4096 -m 1 -L LINSDERDATA "$ldev" "$blocks_4k" >>/tmp/linsder-mkfs.log 2>&1 \
+            && fsck_and_mount "$ldev"; then
+            echo "$ldev" > /run/linsderdata-loop
+            log_msg "Created and mounted persistent LINSDERDATA via ${ldev}->${disk}@${off}"
+            eend 0
+            return 0
+        fi
+        losetup -d "$ldev" 2>/dev/null || true
+    fi
+
+    eend 1 "mkfs/mount failed"
+    mount_tmpfs_fallback "mkfs/mount failed on $disk"
+    return 0
+}
+
+stop() {
+    sync
+    if grep -q ' /data ' /proc/mounts; then
+        umount /data 2>/dev/null || true
+    fi
+    if [ -f /run/linsderdata-loop ]; then
+        ldev=$(cat /run/linsderdata-loop 2>/dev/null || true)
+        [ -n "$ldev" ] && losetup -d "$ldev" 2>/dev/null || true
+        rm -f /run/linsderdata-loop
+    fi
+}

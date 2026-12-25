@@ -1,0 +1,22 @@
+#!/sbin/openrc-run
+description="Keep the root password and the SSH host keys across restarts"
+
+depend() {
+    need linsder-data
+    before dropbear linsder-net linsderd
+}
+
+start() {
+    ebegin "Restoring passwords and SSH keys"
+    mkdir -p /data/config/dropbear
+    chmod 0700 /data/config/dropbear
+    rm -rf /etc/dropbear
+    ln -s /data/config/dropbear /etc/dropbear
+    if [ -s /data/config/root.shadow ]; then
+        chpasswd -e < /data/config/root.shadow 2>/dev/null
+    elif grep -q '^root::' /etc/shadow; then
+        # Nobody may log in without a password. The first one is set a few seconds later.
+        passwd -l root >/dev/null 2>&1
+    fi
+    eend 0
+}

@@ -1,0 +1,16 @@
+#!/bin/sh
+# On the very first start linsderd invents a password. SSH and the console use the same one
+# until the owner changes it. Later starts restore it from /data (see init.d/linsder-access).
+FIRST=/data/config/first-password
+SAVED=/data/config/root.shadow
+[ ! -f /run/linsder-custom-pw ] || exit 0
+[ ! -s "$SAVED" ] || exit 0
+n=0
+while [ ! -s "$FIRST" ] && [ "$n" -lt 60 ]; do
+    sleep 1
+    n=$((n + 1))
+done
+[ -s "$FIRST" ] || exit 0
+printf 'root:%s\n' "$(cat "$FIRST")" | chpasswd 2>/dev/null || exit 0
+umask 077
+grep '^root:' /etc/shadow | cut -d: -f1,2 > "$SAVED"

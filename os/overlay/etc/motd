@@ -1,0 +1,7 @@
+
+Linsder, a radio ground station that starts from a USB stick or SD card.
+By Atil Ihsan Yali, TA1CSF. Built on Alpine Linux.
+
+Web address:  cat /run/linsder-urls
+Logs:         /var/log/linsderd.log  /var/log/linsder-net.log
+

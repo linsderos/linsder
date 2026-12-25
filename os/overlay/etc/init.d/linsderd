@@ -1,0 +1,21 @@
+#!/sbin/openrc-run
+description="Linsder headless SDR web server and decoder orchestrator"
+
+command="/usr/local/bin/linsderd"
+command_args="-data /data -listen :80"
+command_background="yes"
+pidfile="/run/linsderd.pid"
+output_log="/var/log/linsderd.log"
+error_log="/var/log/linsderd.log"
+
+depend() {
+    need localmount linsder-data
+    after linsder-net chronyd
+}
+
+start_pre() {
+    mkdir -p /data /var/log /tmp/linsder
+    if [ -f /etc/conf.d/linsderd ]; then
+        . /etc/conf.d/linsderd
+    fi
+}

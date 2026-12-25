@@ -1,0 +1,24 @@
+# Linsder settings. Read at every start. Everything here is optional.
+# Lines that begin with # are ignored.
+
+# Wi-Fi. Leave it empty if you use a network cable.
+WIFI_SSID=
+WIFI_PSK=
+# Two-letter country code, so that the card uses the channels allowed where you are. Example: DE
+WIFI_COUNTRY=
+# Only connect to this access point. Example: 00:11:22:33:44:55
+WIFI_BSSID=
+
+# Address of this station on Wi-Fi:
+#   dhcp    the router chooses it (normal)
+#   static  use the first free address from STATIC_IPS
+#   auto    ask the router, then change to an address from STATIC_IPS if it fits the network
+IP_MODE=dhcp
+STATIC_IPS=
+
+# Password for the web page and for SSH. Leave it empty and the station makes one and shows it
+# on its screen. Set it here if the station has no screen. At least 8 characters.
+ADMIN_PASSWORD=
+
+# Token of your own Cloudflare Tunnel, if you want to reach the station from outside.
+TUNNEL_TOKEN=

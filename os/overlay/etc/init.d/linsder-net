@@ -1,0 +1,857 @@
+#!/sbin/openrc-run
+description="Read linsder.conf, then keep Ethernet and Wi-Fi connected in the background"
+
+depend() {
+    need localmount
+    after modules linsder-data
+    provide net
+}
+
+USB_WIFI_SSID=""
+USB_WIFI_PSK=""
+USB_WIFI_BSSID=""
+USB_WIFI_COUNTRY=""
+USB_IP_MODE="dhcp"
+USB_STATIC_IPS=""
+USB_ADMIN_PASSWORD=""
+USB_TUNNEL_TOKEN=""
+ACTIVE_SSID=""
+ACTIVE_WPA_CFG="/etc/wpa_supplicant/wpa_supplicant.conf"
+ACTIVE_WPA_LEGACY="/etc/wpa_supplicant/wpa_legacy.conf"
+ACTIVE_WPA3=""
+CFG_SOURCE=""
+CFG_LOOP=""
+CFG_DIR=""
+LAST_CFG_ERR=""
+WPA_LOG="/var/log/wpa.log"
+SYS_NET="${SYS_NET:-/sys/class/net}"
+RUN="${RUN:-/run}"
+ISSUE="${ISSUE:-/etc/issue}"
+RESOLV="${RESOLV:-/etc/resolv.conf}"
+
+tty_msg() {
+    printf '\n[LINSDER] %s\n' "$1" > /dev/tty1 2>/dev/null || true
+    echo "$1" >> /var/log/linsder-net.log 2>/dev/null || true
+}
+
+wpa_escape() {
+    printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+trim_ws() {
+    printf '%s' "$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'
+}
+
+strip_outer_quotes() {
+    s="$1"
+    case "$s" in
+        \"*\")
+            s="${s#\"}"
+            s="${s%\"}"
+            ;;
+        \'*\')
+            s="${s#\'}"
+            s="${s%\'}"
+            ;;
+    esac
+    printf '%s' "$s"
+}
+
+find_boot_disk() {
+    for mdir in /media/*; do
+        [ -d "$mdir" ] || continue
+        if [ -f "$mdir/.alpine-release" ] && [ -f "$mdir/linsder.marker" ]; then
+            dev="$(awk -v m="$mdir" '$2==m {print $1; exit}' /proc/mounts)"
+            [ -n "$dev" ] || continue
+            part="$(basename "$dev")"
+            case "$part" in
+                sd*[0-9]|vd*[0-9]|nvme*p[0-9]*|mmcblk*p[0-9]*)
+                    parent="$(basename "$(dirname "$(readlink -f "/sys/class/block/$part")")")"
+                    if [ -n "$parent" ] && [ -b "/dev/$parent" ]; then
+                        echo "/dev/$parent"
+                        return 0
+                    fi
+                    ;;
+                *)
+                    if [ -b "/dev/$part" ]; then
+                        echo "/dev/$part"
+                        return 0
+                    fi
+                    ;;
+            esac
+        fi
+    done
+    return 1
+}
+
+# Print "<type_hex> <start_lba> <count>" for any FAT16/FAT32 MBR partition (types 0x0b, 0x0c, 0x0e).
+list_mbr_fat_parts() {
+    disk="$1"
+    dd if="$disk" bs=512 count=1 2>/dev/null | od -An -tu1 -v | awk '
+    {
+        for (i = 1; i <= NF; i++) b[n++] = $i
+    }
+    END {
+        if (n < 512 || b[510] != 85 || b[511] != 170) exit 0
+        for (p = 0; p < 4; p++) {
+            o = 446 + p * 16
+            t = b[o + 4]
+            if (t == 11 || t == 12 || t == 14) {
+                s = b[o+8] + b[o+9]*256 + b[o+10]*65536 + b[o+11]*16777216
+                c = b[o+12] + b[o+13]*256 + b[o+14]*65536 + b[o+15]*16777216
+                if (s > 0 && c > 0) printf "0x%02x %d %d\n", t, s, c
+            }
+        }
+    }'
+}
+
+try_mount_vfat() {
+    src="$1"
+    mnt="$2"
+    extra="$3"
+    err=""
+    for opts in "ro${extra}" "ro,iocharset=iso8859-1${extra}" "ro,iocharset=ascii${extra}"; do
+        if err="$(mount -t vfat -o "$opts" "$src" "$mnt" 2>&1)"; then
+            return 0
+        fi
+    done
+    echo "CFG mount failed (${src}${extra}): $(printf '%s' "$err" | tr '\n' ' ')" >> /var/log/linsder-net.log 2>/dev/null || true
+    LAST_CFG_ERR="$(printf '%s' "$err" | tr '\n' ' ')"
+    return 1
+}
+
+try_loop_offset_mount() {
+    disk="$1"
+    off="$2"
+    mnt="$3"
+    ldev="$(losetup -f 2>/dev/null || true)"
+    if [ -n "$ldev" ] && losetup -r -o "$off" "$ldev" "$disk" 2>>/var/log/linsder-net.log; then
+        if try_mount_vfat "$ldev" "$mnt" ""; then
+            CFG_LOOP="$ldev"
+            CFG_SOURCE="losetup ${ldev}->${disk}@${off}"
+            return 0
+        fi
+        losetup -d "$ldev" 2>/dev/null || true
+    fi
+    if try_mount_vfat "$disk" "$mnt" ",loop,offset=${off}"; then
+        CFG_SOURCE="loop-offset ${disk}@${off}"
+        return 0
+    fi
+    return 1
+}
+
+unmount_cfg() {
+    mnt="$1"
+    [ -z "$CFG_DIR" ] || return 0
+    umount "$mnt" 2>/dev/null || true
+    if [ -n "$CFG_LOOP" ]; then
+        losetup -d "$CFG_LOOP" 2>/dev/null || true
+        CFG_LOOP=""
+    fi
+}
+
+check_mounted_cfg() {
+    mnt="$1"
+    if [ -f "$mnt/linsder.conf" ] || [ -f "$mnt/linsder.conf.txt" ]; then
+        return 0
+    fi
+    return 1
+}
+
+mount_cfg_volume() {
+    mnt="$1"
+    mkdir -p "$mnt"
+    for m in nls_cp437 nls_iso8859_1 nls_utf8 fat vfat loop; do
+        modprobe "$m" 2>>/var/log/linsder-net.log || true
+    done
+    mdev -s 2>/dev/null || true
+
+    # 0. SD card images keep linsder.conf on the boot partition itself, which is already mounted.
+    for m in $(awk '$3 == "vfat" && $2 ~ /^\/media\// {print $2}' /proc/mounts); do
+        if check_mounted_cfg "$m"; then
+            CFG_SOURCE="$m"
+            CFG_DIR="$m"
+            return 0
+        fi
+    done
+
+    # 1. Direct mount by label LINSDERCFG (retry briefly for slow USB enumeration)
+    tries=0
+    while [ "$tries" -lt 3 ]; do
+        dev="$(blkid -L LINSDERCFG 2>/dev/null || true)"
+        if [ -n "$dev" ] && [ -b "$dev" ]; then
+            if try_mount_vfat "$dev" "$mnt" ""; then
+                CFG_SOURCE="$dev"
+                return 0
+            fi
+            break
+        fi
+        tries=$((tries + 1))
+        sleep 1
+    done
+
+    # 2. Direct mount on any vfat partition containing linsder.conf
+    for dev in /dev/sd*[0-9] /dev/vd*[0-9] /dev/mmcblk*p[0-9]* /dev/nvme*p[0-9]*; do
+        [ -b "$dev" ] || continue
+        fstype="$(blkid -o value -s TYPE "$dev" 2>/dev/null || true)"
+        [ "$fstype" = "vfat" ] || continue
+        if try_mount_vfat "$dev" "$mnt" ""; then
+            if check_mounted_cfg "$mnt"; then
+                CFG_SOURCE="$dev"
+                return 0
+            fi
+            umount "$mnt" 2>/dev/null || true
+        fi
+    done
+
+    # 3. Loop-offset mount directly from MBR FAT32/FAT16 entry (bypasses Linux 6.x EBUSY
+    #    when the parent whole disk /dev/sda is already mounted as /media/sda iso9660!)
+    boot_disk="$(find_boot_disk || true)"
+    disks="$boot_disk"
+    for d in /dev/sd[a-z] /dev/vd[a-z] /dev/mmcblk[0-9]; do
+        [ -b "$d" ] || continue
+        [ "$d" = "$boot_disk" ] && continue
+        disks="$disks $d"
+    done
+    for disk in $disks; do
+        [ -b "$disk" ] || continue
+        parts="$(list_mbr_fat_parts "$disk")"
+        [ -n "$parts" ] || continue
+        printf '%s\n' "$parts" | while IFS=' ' read -r ptype start cnt; do
+            off=$((start * 512))
+            if try_loop_offset_mount "$disk" "$off" "$mnt"; then
+                if check_mounted_cfg "$mnt"; then
+                    echo "$CFG_SOURCE" > /run/linsdercfg-src
+                    echo "$CFG_LOOP" > /run/linsdercfg-loop
+                    exit 0
+                fi
+                tty_msg "CFG: FAT at ${disk}@${off} has no linsder.conf (files: $(ls -A "$mnt" 2>/dev/null | tr '\n' ' '))"
+                unmount_cfg "$mnt"
+            fi
+        done
+        if [ -f /run/linsdercfg-src ]; then
+            CFG_SOURCE="$(cat /run/linsdercfg-src)"
+            CFG_LOOP="$(cat /run/linsdercfg-loop 2>/dev/null || true)"
+            rm -f /run/linsdercfg-src /run/linsdercfg-loop
+            return 0
+        fi
+    done
+
+    tty_msg "No settings partition found, using defaults (${LAST_CFG_ERR:-no vfat} | devs: $(ls /dev/sd* 2>/dev/null | tr '\n' ' ') | media: $(awk '$2 ~ /^\/media\//{print $1"="$2}' /proc/mounts | tr '\n' ' '))"
+    return 1
+}
+
+parse_cfg_file() {
+    cfg_file="$1"
+    bom="$(printf '\357\273\277')"
+    first=1
+    while IFS= read -r raw || [ -n "$raw" ]; do
+        line="$(printf '%s' "$raw" | tr -d '\r')"
+        if [ "$first" = "1" ]; then
+            case "$line" in
+                "$bom"*) line="${line#"$bom"}" ;;
+            esac
+            first=0
+        fi
+        trimmed="$(trim_ws "$line")"
+        case "$trimmed" in
+            ""|\#*) continue ;;
+            *=*) ;;
+            *) continue ;;
+        esac
+        key="$(trim_ws "${trimmed%%=*}")"
+        val="${trimmed#*=}"
+        val="$(trim_ws "$val")"
+        val="$(strip_outer_quotes "$val")"
+        case "$key" in
+            WIFI_SSID) USB_WIFI_SSID="$val" ;;
+            WIFI_PSK) USB_WIFI_PSK="$val" ;;
+            WIFI_BSSID) USB_WIFI_BSSID="$(trim_ws "$val")" ;;
+            WIFI_COUNTRY) USB_WIFI_COUNTRY="$(printf '%s' "$(trim_ws "$val")" | tr 'a-z' 'A-Z')" ;;
+            IP_MODE) USB_IP_MODE="$(printf '%s' "$(trim_ws "$val")" | tr 'A-Z' 'a-z')" ;;
+            STATIC_IPS) USB_STATIC_IPS="$(trim_ws "$val")" ;;
+            ADMIN_PASSWORD) USB_ADMIN_PASSWORD="$val" ;;
+            TUNNEL_TOKEN) USB_TUNNEL_TOKEN="$(trim_ws "$val")" ;;
+        esac
+    done < "$cfg_file"
+}
+
+# Kinds: 0 = WPA2, 1 = WPA2 without 802.11n for picky old access points, 3 = WPA3.
+write_wpa_file() {
+    out="$1"
+    legacy="$2"
+    esc_ssid="$(wpa_escape "$USB_WIFI_SSID")"
+    {
+        echo "ctrl_interface=/run/wpa_supplicant"
+        echo "update_config=0"
+        if [ -n "$USB_WIFI_COUNTRY" ]; then
+            printf 'country=%s\n' "$USB_WIFI_COUNTRY"
+        fi
+        echo "ap_scan=1"
+        echo ""
+        echo "network={"
+        printf '    ssid="%s"\n' "$esc_ssid"
+        if [ -n "$USB_WIFI_BSSID" ]; then
+            printf '    bssid=%s\n' "$USB_WIFI_BSSID"
+        fi
+        echo "    scan_ssid=1"
+        if [ -n "$USB_WIFI_PSK" ]; then
+            esc_psk="$(wpa_escape "$USB_WIFI_PSK")"
+            if [ "$legacy" = "3" ]; then
+                printf '    sae_password="%s"\n' "$esc_psk"
+                echo "    key_mgmt=SAE"
+                echo "    proto=RSN"
+                echo "    pairwise=CCMP"
+                echo "    group=CCMP"
+                echo "    ieee80211w=2"
+            else
+                printf '    psk="%s"\n' "$esc_psk"
+                echo "    key_mgmt=WPA-PSK"
+                echo "    proto=RSN WPA"
+                echo "    pairwise=CCMP TKIP"
+                echo "    group=CCMP TKIP"
+                echo "    ieee80211w=0"
+                echo "    auth_alg=OPEN"
+            fi
+        else
+            echo "    key_mgmt=NONE"
+        fi
+        if [ "$legacy" = "1" ]; then
+            echo "    disable_ht=1"
+            echo "    disable_ht40=1"
+        fi
+        echo "}"
+    } > "$out"
+    chmod 0600 "$out"
+}
+
+load_usb_cfg() {
+    mnt="/run/linsdercfg-mnt"
+    rm -f /run/linsdercfg-src /run/linsdercfg-loop
+    if ! mount_cfg_volume "$mnt"; then
+        return 0
+    fi
+    [ -z "$CFG_DIR" ] || mnt="$CFG_DIR"
+
+    cfg_name=""
+    if [ -f "$mnt/linsder.conf" ]; then
+        cfg_name="linsder.conf"
+    elif [ -f "$mnt/linsder.conf.txt" ]; then
+        cfg_name="linsder.conf.txt"
+    fi
+
+    if [ -n "$cfg_name" ]; then
+        parse_cfg_file "$mnt/$cfg_name"
+        unmount_cfg "$mnt"
+    else
+        tty_msg "CFG mounted (${CFG_SOURCE}) but missing linsder.conf! Files: $(ls -A "$mnt" 2>/dev/null | tr '\n' ' ')"
+        unmount_cfg "$mnt"
+        return 0
+    fi
+
+    case "$USB_IP_MODE" in
+        auto|dhcp|static) ;;
+        *) USB_IP_MODE="dhcp" ;;
+    esac
+
+    if [ -n "$USB_WIFI_SSID" ]; then
+        if [ -n "$USB_WIFI_PSK" ] && [ "${#USB_WIFI_PSK}" -lt 8 ]; then
+            tty_msg "WARN: WIFI_PSK is under 8 chars (WPA2 requires 8-63 chars)"
+        fi
+        write_wpa_file /run/linsder-wpa.conf 0
+        write_wpa_file /run/linsder-wpa-legacy.conf 1
+        if [ -n "$USB_WIFI_PSK" ]; then
+            write_wpa_file /run/linsder-wpa3.conf 3
+            ACTIVE_WPA3="/run/linsder-wpa3.conf"
+        fi
+        ACTIVE_SSID="$USB_WIFI_SSID"
+        ACTIVE_WPA_CFG="/run/linsder-wpa.conf"
+        ACTIVE_WPA_LEGACY="/run/linsder-wpa-legacy.conf"
+        sec="OPEN"
+        [ -n "$USB_WIFI_PSK" ] && sec="WPA"
+        tty_msg "CFG OK (${CFG_SOURCE}/${cfg_name}): SSID='${USB_WIFI_SSID}' (${sec}) IP_MODE=${USB_IP_MODE}"
+    else
+        tty_msg "CFG OK (${CFG_SOURCE}/${cfg_name}): no Wi-Fi set, IP_MODE=${USB_IP_MODE}"
+    fi
+
+    if [ -n "$USB_ADMIN_PASSWORD" ]; then
+        if [ "${#USB_ADMIN_PASSWORD}" -ge 4 ]; then
+            printf 'root:%s\n' "$USB_ADMIN_PASSWORD" | chpasswd 2>/dev/null || true
+            : > /run/linsder-custom-pw
+            mkdir -p /data
+            printf '%s\n' "$USB_ADMIN_PASSWORD" > /data/linsder-admin.pass
+            chmod 0600 /data/linsder-admin.pass
+            tty_msg "Using ADMIN_PASSWORD from linsder.conf"
+            [ "${#USB_ADMIN_PASSWORD}" -ge 8 ] || tty_msg "WARN: that password is short; at least 8 characters are safer"
+        else
+            tty_msg "WARN: ADMIN_PASSWORD must be at least 4 chars; ignoring"
+        fi
+    fi
+
+    if [ -n "$USB_TUNNEL_TOKEN" ]; then
+        mkdir -p /data
+        printf '%s\n' "$USB_TUNNEL_TOKEN" > /data/linsder-tunnel.token
+        chmod 0600 /data/linsder-tunnel.token
+        tty_msg "Using TUNNEL_TOKEN from linsder.conf"
+    fi
+}
+
+# ---------------------------------------------------------------- shared helpers
+
+get_ip() {
+    ip -4 addr show dev "$1" 2>/dev/null | awk '/inet /{sub(/\/.*/, "", $2); print $2; exit}'
+}
+
+has_carrier() {
+    [ "$(cat "$SYS_NET/$1/carrier" 2>/dev/null || echo 0)" = "1" ]
+}
+
+# arping's exit status is 1 for "somebody answered" AND for "arping failed", so read its output.
+ip_answers() {
+    arping -D -I "$1" -c 2 -w 2 "$2" 2>/dev/null | grep -qi 'reply from'
+}
+
+dhcp_running() {
+    [ -f "$RUN/udhcpc.$1.pid" ] && kill -0 "$(cat "$RUN/udhcpc.$1.pid" 2>/dev/null)" 2>/dev/null
+}
+
+stop_dhcp() {
+    if dhcp_running "$1"; then
+        kill "$(cat "$RUN/udhcpc.$1.pid")" 2>/dev/null || true
+    fi
+    rm -f "$RUN/udhcpc.$1.pid"
+}
+
+# Starts udhcpc and returns at once. It stays in the background and keeps asking until
+# a DHCP server answers, so a router that boots slowly (or later) is still picked up.
+start_dhcp() {
+    stop_dhcp "$1"
+    ip -4 addr flush dev "$1" 2>/dev/null || true
+    IF_METRIC="$2" udhcpc -b -i "$1" -t 4 -T 2 -A 5 -x hostname:linsder \
+        -p "$RUN/udhcpc.$1.pid" >/dev/null 2>&1 &
+}
+
+wait_ip() {
+    n=0
+    while [ "$n" -lt "$2" ]; do
+        [ -n "$(get_ip "$1")" ] && return 0
+        sleep 1
+        n=$((n + 1))
+    done
+    return 1
+}
+
+# Until the owner chooses a password, show the one this station made for itself. Only someone
+# standing in front of the screen can read it.
+first_password() {
+    [ ! -f "$RUN/linsder-custom-pw" ] || return 0
+    cat "${FIRST_PW:-/data/config/first-password}" 2>/dev/null || true
+}
+
+# Print every reachable address, but only when the addresses or the first password change.
+announce() {
+    urls=""
+    first=""
+    for a_if in $(find_eth_ifaces) $(find_wifi_iface); do
+        a_ip="$(get_ip "$a_if")"
+        [ -n "$a_ip" ] || continue
+        case "$a_if" in wl*) kind="Wi-Fi" ;; *) kind="Ethernet" ;; esac
+        [ -n "$first" ] || first="$a_ip"
+        urls="${urls}${urls:+  or  }http://${a_ip} (${kind})"
+    done
+    pass="$(first_password)"
+    [ "$urls" = "$(cat "$RUN/linsder-urls" 2>/dev/null)" ] && [ "$pass" = "${shown_pass-}" ] && return 0
+    shown_pass="$pass"
+    echo "$urls" > "$RUN/linsder-urls"
+    if [ -n "$urls" ]; then
+        echo "$first" > "$RUN/linsder-ip"
+        printf '\nLinsder web interface: %s\n' "$urls" > "$ISSUE"
+        [ -z "$pass" ] || printf 'First password: %s  (choose your own after signing in)\n' "$pass" >> "$ISSUE"
+        echo >> "$ISSUE"
+        tty_msg "READY! Open ${urls}"
+        [ -z "$pass" ] || printf '[LINSDER] First password: %s\n' "$pass" > /dev/tty1 2>/dev/null || true
+    else
+        rm -f "$RUN/linsder-ip"
+        printf '\nLinsder web interface: no network yet\n\n' > "$ISSUE"
+        tty_msg "Network lost, reconnecting..."
+    fi
+}
+
+# ---------------------------------------------------------------- Ethernet
+
+find_eth_ifaces() {
+    for d in "$SYS_NET"/*; do
+        [ -d "$d" ] || continue
+        name="$(basename "$d")"
+        case "$name" in
+            lo|wl*|tun*|tap*|docker*|veth*|br-*|sit*|bond*|dummy*|gre*|ip6*|wwan*) continue ;;
+        esac
+        [ -d "$d/wireless" ] && continue
+        echo "$name"
+    done
+}
+
+# List PCI Ethernet controllers that no driver has claimed.
+unbound_eth_pci() {
+    for pd in /sys/bus/pci/devices/*; do
+        [ -f "$pd/class" ] || continue
+        case "$(cat "$pd/class")" in
+            0x0200*) [ -e "$pd/driver" ] || basename "$pd" ;;
+        esac
+    done
+}
+
+# Some Realtek network chips (10ec:8136 for one) need a PHY driver that lives in realtek.ko.
+# r8169 refuses to probe (-19) if realtek.ko is not loaded first, and busybox modprobe ignores
+# the "softdep" that says so. Loading r8169 again does nothing because it is already loaded,
+# so load the PHY driver and then ask the kernel to probe the orphaned card again.
+fix_eth_drivers() {
+    modprobe realtek 2>/dev/null || true
+    [ -n "$(unbound_eth_pci)" ] || return 0
+    for pci in $(unbound_eth_pci); do
+        modprobe -b "$(cat "/sys/bus/pci/devices/$pci/modalias")" 2>/dev/null || true
+        [ -e "/sys/bus/pci/devices/$pci/driver" ] || echo "$pci" > /sys/bus/pci/drivers_probe 2>/dev/null || true
+    done
+    sleep 1
+    for pci in $(unbound_eth_pci); do
+        tty_msg "ETH: no driver works for $pci: $(dmesg 2>/dev/null | grep "$pci" | tail -n 1)"
+    done
+}
+
+# No DHCP answer on the cable: look for a router at the usual addresses and take a free
+# address next to it, so the web interface is reachable even with DHCP switched off.
+eth_static_fallback() {
+    f_if="$1"
+    for gw in 192.168.2.1 192.168.1.1 192.168.0.1 10.0.0.1; do
+        ip_answers "$f_if" "$gw" || continue
+        for host in 20 40 50 60; do
+            cand="${gw%.*}.${host}"
+            [ -z "$(get_ip "$f_if")" ] || return 0
+            ip_answers "$f_if" "$cand" && continue
+            ip addr add "${cand}/24" dev "$f_if" || continue
+            ip route replace default via "$gw" dev "$f_if" metric 200 2>/dev/null || true
+            echo "$cand $gw" > "$RUN/linsder-static.$f_if"
+            printf 'nameserver %s\nnameserver 1.1.1.1\n' "$gw" > "$RESOLV"
+            tty_msg "ETH $f_if: router $gw gives no DHCP, using fixed address $cand"
+            return 0
+        done
+    done
+    tty_msg "ETH $f_if: cable connected but no DHCP and no router found. Still trying."
+    return 1
+}
+
+eth_has_internet() {
+    ping -c 1 -W 2 -I "$1" 1.1.1.1 >/dev/null 2>&1 || ping -c 1 -W 2 -I "$1" 8.8.8.8 >/dev/null 2>&1
+}
+
+eth_reset() {
+    stop_dhcp "$1"
+    ip -4 addr flush dev "$1" 2>/dev/null || true
+    rm -f "$RUN/linsder-static.$1" "$RUN/linsder-wait.$1" "$RUN/linsder-link.$1"
+}
+
+# One supervision step for one wired interface; called every few seconds.
+eth_step() {
+    e="$1"
+    ip link set "$e" up 2>/dev/null || true
+    if ! has_carrier "$e"; then
+        if [ -f "$RUN/linsder-link.$e" ]; then
+            tty_msg "ETH $e: cable unplugged or router off"
+            eth_reset "$e"
+        fi
+        return 0
+    fi
+    if [ ! -f "$RUN/linsder-link.$e" ]; then
+        : > "$RUN/linsder-link.$e"
+        tty_msg "ETH $e: cable connected, asking router for an address..."
+        start_dhcp "$e" 200
+        echo 0 > "$RUN/linsder-wait.$e"
+        return 0
+    fi
+    dhcp_running "$e" || [ -f "$RUN/linsder-static.$e" ] || [ -n "$(get_ip "$e")" ] || start_dhcp "$e" 200
+
+    if [ -f "$RUN/linsder-static.$e" ]; then
+        # DHCP started working after we fell back to a fixed address. Removing only the fixed
+        # one would make the kernel drop the lease too (same subnet), so ask again from scratch.
+        if [ "$(ip -4 addr show dev "$e" | grep -c 'inet ')" -gt 1 ]; then
+            tty_msg "ETH $e: router now answers DHCP, switching to its address"
+            eth_reset "$e"
+            : > "$RUN/linsder-link.$e"
+            start_dhcp "$e" 200
+            wait_ip "$e" 10 || true
+        fi
+    elif [ -z "$(get_ip "$e")" ]; then
+        w=$(($(cat "$RUN/linsder-wait.$e" 2>/dev/null || echo 0) + 1))
+        # ~12 s without a lease, then again roughly every 30 s.
+        if [ "$w" -ge 4 ]; then
+            w=-6
+            eth_static_fallback "$e" || true
+        fi
+        echo "$w" > "$RUN/linsder-wait.$e"
+    fi
+}
+
+# Maintains $RUN/linsder-eth-online, which tells the Wi-Fi loop whether it is needed.
+# Three misses in a row are required before a working uplink is declared dead.
+update_eth_online() {
+    for e in $(find_eth_ifaces); do
+        [ -n "$(get_ip "$e")" ] || continue
+        if eth_has_internet "$e"; then
+            miss=0
+            if [ ! -f "$RUN/linsder-eth-online" ]; then
+                echo "$e" > "$RUN/linsder-eth-online"
+                tty_msg "Internet works over the cable ($e)"
+            fi
+            return 0
+        fi
+    done
+    miss=$((miss + 1))
+    if [ "$miss" -ge 3 ] && [ -f "$RUN/linsder-eth-online" ]; then
+        rm -f "$RUN/linsder-eth-online"
+        tty_msg "No internet over the cable, trying Wi-Fi as well"
+    fi
+    return 0
+}
+
+eth_loop() {
+    miss=0
+    tick=0
+    while true; do
+        for eth in $(find_eth_ifaces); do
+            eth_step "$eth"
+        done
+        announce
+        [ $((tick % 5)) -eq 0 ] && update_eth_online
+        # A card that is still driverless gets another chance every minute.
+        [ $((tick % 20)) -eq 19 ] && fix_eth_drivers
+        tick=$((tick + 1))
+        sleep 3
+    done
+}
+
+# ---------------------------------------------------------------- Wi-Fi
+
+find_wifi_iface() {
+    for d in "$SYS_NET"/wl*; do
+        [ -d "$d" ] && basename "$d" && return 0
+    done
+    return 0
+}
+
+# The rtl8192se driver behaves differently per access point, so alternate between two setups.
+reload_rtl8192se() {
+    [ -d /sys/module/rtl8192se ] || return 0
+    case "$1" in
+        1) opts="fwlps=0 swlps=0 ips=0 swenc=0 aspm=0" ;;
+        *) opts="fwlps=0 swlps=0 ips=0 swenc=1 aspm=0" ;;
+    esac
+    modprobe -r rtl8192se 2>/dev/null || true
+    sleep 1
+    # shellcheck disable=SC2086
+    modprobe rtl8192se $opts 2>/dev/null || modprobe rtl8192se 2>/dev/null || true
+    sleep 2
+}
+
+stop_wifi() {
+    pkill wpa_supplicant 2>/dev/null || true
+    [ -n "$1" ] || return 0
+    stop_dhcp "$1"
+    ip -4 addr flush dev "$1" 2>/dev/null || true
+    ip link set "$1" down 2>/dev/null || true
+}
+
+start_wpa() {
+    drv="$1"
+    wi="$2"
+    cfg="$3"
+    pkill wpa_supplicant 2>/dev/null || true
+    sleep 1
+    rm -f "/run/wpa_supplicant/$wi" /run/wpa_supplicant.pid 2>/dev/null || true
+    : > "$WPA_LOG"
+    ip link set "$wi" up 2>/dev/null || true
+    iw dev "$wi" set power_save off 2>/dev/null || true
+    [ -z "$USB_WIFI_COUNTRY" ] || iw reg set "$USB_WIFI_COUNTRY" 2>/dev/null || true
+    wpa_supplicant -D"$drv" -i "$wi" -c "$cfg" -P /run/wpa_supplicant.pid >> "$WPA_LOG" 2>&1 &
+}
+
+# Ask wpa_supplicant for the current state: its log still says CONNECTED after a drop.
+is_wifi_connected() {
+    st="$(wpa_cli -i "$1" status 2>/dev/null | sed -n 's/^wpa_state=//p')"
+    if [ -n "$st" ]; then
+        [ "$st" = "COMPLETED" ]
+        return
+    fi
+    iw dev "$1" link 2>/dev/null | grep -q 'Connected to'
+}
+
+wait_wifi() {
+    n=0
+    while [ "$n" -lt "$2" ]; do
+        is_wifi_connected "$1" && return 0
+        grep -q 'auth_failures=2' "$WPA_LOG" 2>/dev/null && return 1
+        sleep 1
+        n=$((n + 1))
+    done
+    return 1
+}
+
+wifi_static() {
+    for cand in $USB_STATIC_IPS; do
+        if ip_answers "$1" "$cand"; then
+            tty_msg "IP $cand already in use, trying next..."
+            continue
+        fi
+        stop_dhcp "$1"
+        ip -4 addr flush dev "$1" 2>/dev/null || true
+        gw="${cand%.*}.1"
+        ip addr add "${cand}/24" dev "$1" || continue
+        ip route replace default via "$gw" dev "$1" metric 50 2>/dev/null || true
+        printf 'nameserver %s\nnameserver 1.1.1.1\n' "$gw" > "$RESOLV"
+        return 0
+    done
+    return 1
+}
+
+# Wi-Fi is only used while the cable has no internet, hence its better route metric (50 < 200).
+assign_wifi_ip() {
+    if [ "$USB_IP_MODE" = "static" ] && wifi_static "$1"; then
+        return 0
+    fi
+    start_dhcp "$1" 50
+    wait_ip "$1" 15 || true
+    # "auto": take one of the wished addresses, but only in the network they belong to.
+    if [ "$USB_IP_MODE" = "auto" ] && [ -n "$USB_STATIC_IPS" ]; then
+        net="${USB_STATIC_IPS%% *}"
+        net="${net%.*}"
+        case "$(get_ip "$1")" in
+            "$net".*) wifi_static "$1" || true ;;
+            "") if ip_answers "$1" "$net.1"; then wifi_static "$1" || true; fi ;;
+        esac
+    fi
+    [ -n "$(get_ip "$1")" ] || tty_msg "Wi-Fi connected, waiting for an address from the router..."
+}
+
+try_connect() {
+    wi="$1"
+    ip link set "$wi" up 2>/dev/null || true
+    sig="$(iw dev "$wi" scan 2>/dev/null | awk -v target="$ACTIVE_SSID" '/signal:/{s=$2} {t=$0; sub(/^[ \t]+/, "", t); if (t == "SSID: " target) {print s; exit}}')"
+    if [ -n "$sig" ]; then
+        tty_msg "Wi-Fi '${ACTIVE_SSID}' signal: ${sig} dBm"
+    else
+        tty_msg "Wi-Fi '${ACTIVE_SSID}' not seen (many older Wi-Fi cards only hear 2.4 GHz networks)"
+    fi
+    for pair in "nl80211:$ACTIVE_WPA_CFG" "nl80211:$ACTIVE_WPA3" "nl80211:$ACTIVE_WPA_LEGACY" "wext:$ACTIVE_WPA_CFG"; do
+        c="${pair#*:}"
+        [ -f "$c" ] || continue
+        [ -f "$RUN/linsder-eth-online" ] && return 1
+        start_wpa "${pair%%:*}" "$wi" "$c"
+        if wait_wifi "$wi" 20; then
+            assign_wifi_ip "$wi"
+            return 0
+        fi
+    done
+    tty_msg "Wi-Fi failed: $(grep -v 'Trying to' "$WPA_LOG" 2>/dev/null | tail -n 1)"
+    return 1
+}
+
+# After Wi-Fi is switched off, point DNS back at the wired router.
+restore_eth_dns() {
+    for e in $(find_eth_ifaces); do
+        if [ -f "$RUN/linsder-static.$e" ]; then
+            read -r st_ip st_gw < "$RUN/linsder-static.$e"
+            printf 'nameserver %s\nnameserver 1.1.1.1\n' "$st_gw" > "$RESOLV"
+        elif dhcp_running "$e"; then
+            kill -USR1 "$(cat "$RUN/udhcpc.$e.pid")" 2>/dev/null || true
+        fi
+    done
+}
+
+wifi_loop() {
+    profile=0
+    pause=15
+    active=0
+    # Give the cable a head start; Wi-Fi is not touched at all if the cable has internet.
+    sleep 20
+    while true; do
+        if [ -f "$RUN/linsder-eth-online" ]; then
+            if [ "$active" = "1" ]; then
+                stop_wifi "$(find_wifi_iface)"
+                restore_eth_dns
+                active=0
+            fi
+            sleep 10
+            continue
+        fi
+        wiface="$(find_wifi_iface)"
+        if [ -z "$wiface" ] || [ ! -f "$ACTIVE_WPA_CFG" ]; then
+            sleep 30
+            continue
+        fi
+        if is_wifi_connected "$wiface"; then
+            [ -n "$(get_ip "$wiface")" ] || assign_wifi_ip "$wiface"
+            pause=15
+            sleep 10
+            continue
+        fi
+        active=1
+        # Let wpa_supplicant recover from a short drop by itself first.
+        if pgrep wpa_supplicant >/dev/null 2>&1 && wait_wifi "$wiface" 15; then
+            continue
+        fi
+        stop_wifi "$wiface"
+        reload_rtl8192se "$profile"
+        wiface="$(find_wifi_iface)"
+        if [ -n "$wiface" ] && try_connect "$wiface"; then
+            continue
+        fi
+        profile=$((1 - profile))
+        stop_wifi "$(find_wifi_iface)"
+        sleep "$pause"
+        [ "$pause" -ge 120 ] || pause=$((pause * 2))
+    done
+}
+
+# ---------------------------------------------------------------- service
+
+start() {
+    ebegin "Starting Linsder networking"
+    rm -f "$RUN"/linsder-link.* "$RUN"/linsder-wait.* "$RUN"/linsder-static.* \
+        "$RUN/linsder-eth-online" "$RUN/linsder-urls" "$RUN/linsder-ip"
+    ip link set lo up 2>/dev/null || true
+    ip addr add 127.0.0.1/8 dev lo 2>/dev/null || true
+
+    fix_eth_drivers
+    load_usb_cfg
+    if [ -z "$USB_WIFI_SSID" ] && [ -f /data/config/wpa_supplicant.conf ]; then
+        ACTIVE_WPA_CFG="/data/config/wpa_supplicant.conf"
+    fi
+
+    for r in /sys/class/rfkill/rfkill*/soft; do
+        [ -w "$r" ] && echo 0 > "$r" 2>/dev/null || true
+    done
+    [ -n "$(find_eth_ifaces)" ] || tty_msg "ETH: no wired interface found"
+
+    # Both loops run in the background, so the web server starts without waiting for them.
+    eth_loop >/dev/null 2>&1 </dev/null &
+    echo $! > "$RUN/linsder-net-eth.pid"
+    wifi_loop >/dev/null 2>&1 </dev/null &
+    echo $! > "$RUN/linsder-net-wifi.pid"
+
+    # Usually the cable is ready within seconds; waiting briefly lets NTP start online.
+    n=0
+    while [ "$n" -lt 12 ] && [ ! -f "$RUN/linsder-ip" ]; do
+        sleep 1
+        n=$((n + 1))
+    done
+    eend 0
+}
+
+stop() {
+    for l in eth wifi; do
+        [ -f "$RUN/linsder-net-$l.pid" ] || continue
+        kill "$(cat "$RUN/linsder-net-$l.pid")" 2>/dev/null || true
+        rm -f "$RUN/linsder-net-$l.pid"
+    done
+    pkill wpa_supplicant 2>/dev/null || true
+    pkill udhcpc 2>/dev/null || true
+}

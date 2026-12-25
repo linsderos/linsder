@@ -1,0 +1,28 @@
+#!/sbin/openrc-run
+description="Compressed swap in memory, so the decoders also fit on small computers"
+
+depend() {
+    after modules
+    before linsder-data linsderd
+}
+
+start() {
+    # Half of the memory, but never more than 2 GB.
+    size=$(awk '/^MemTotal:/ {b = $2 * 512; if (b > 2147483648) b = 2147483648; printf "%.0f", b}' /proc/meminfo)
+    ebegin "Enabling $((size / 1048576)) MB of compressed swap"
+    modprobe zram 2>/dev/null || true
+    if [ ! -e /sys/block/zram0/disksize ]; then
+        eend 0 "zram is not available"
+        return 0
+    fi
+    for alg in lz4 zstd lzo; do
+        echo "$alg" > /sys/block/zram0/comp_algorithm 2>/dev/null && break
+    done
+    echo "$size" > /sys/block/zram0/disksize 2>/dev/null || true
+    mkswap /dev/zram0 >/dev/null 2>&1 && swapon -p 100 /dev/zram0 >/dev/null 2>&1
+    eend $?
+}
+
+stop() {
+    swapoff /dev/zram0 2>/dev/null || true
+}
