@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#101826">
+  <meta name="robots" content="noindex">
+  <title>Linsder</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/js/main.js"></script>
+</head>
+<body>
+  <div id="auth-gate" class="auth-gate" hidden>
+    <form id="gate-form" class="gate-box">
+      <div class="brand-mark">Linsder</div>
+      <p class="gate-note">This ground station is locked.</p>
+      <input type="text" name="username" value="admin" autocomplete="username" hidden>
+      <label class="field-label" for="gate-password">Password</label>
+      <input id="gate-password" type="password" required autocomplete="current-password">
+      <p id="gate-error" class="form-error" role="alert" hidden></p>
+      <button type="submit" class="btn btn-primary">Sign in</button>
+    </form>
+  </div>
+
+  <div id="app">
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="brand-word">Linsder</span>
+        <span id="station-name" class="station-title"></span>
+        <button id="mode-pill" class="mode-pill" type="button"><span class="rx-dot" aria-hidden="true"></span><span id="mode-pill-text">Connecting</span></button>
+      </div>
+      <div class="topbar-right">
+        <div class="top-clocks" role="group" aria-label="Time shown in lists">
+          <button type="button" data-tz="utc" class="top-clock" title="Show lists in UTC"><small>UTC</small><span id="clock-utc">--:--:--</span></button>
+          <button type="button" data-tz="local" class="top-clock" title="Show lists in local time"><small>Local</small><span id="clock-local">--:--:--</span></button>
+        </div>
+        <button id="bat-pill" class="bat-pill" type="button" hidden></button>
+        <button id="auth-btn" class="btn btn-quiet" type="button">Sign in</button>
+      </div>
+    </header>
+    <div id="offline" class="notice-banner bad" hidden>No connection to the station. Trying again.</div>
+    <div id="pw-banner" class="notice-banner" hidden><span id="pw-text"></span><button id="pw-go" type="button" class="btn btn-small">Set up</button></div>
+    <div id="plan-bar" class="notice-banner" role="status" hidden><span id="plan-text"></span><button id="plan-cancel" type="button" class="btn btn-small">Cancel</button></div>
+    <div id="notice" class="notice-banner" hidden></div>
+    <div class="workspace">
+      <nav id="nav" class="sidenav" aria-label="Pages"></nav>
+      <main id="main" class="main-area"></main>
+    </div>
+  </div>
+
+  <dialog id="login-dialog" class="modal" aria-labelledby="login-title">
+    <form id="login-form">
+      <h2 id="login-title">Sign in</h2>
+      <input type="text" name="username" value="admin" autocomplete="username" hidden>
+      <label class="field-label" for="login-password">Password</label>
+      <input id="login-password" type="password" required autocomplete="current-password">
+      <p id="login-error" class="form-error" role="alert" hidden></p>
+      <div class="modal-actions"><button id="login-cancel" type="button" class="btn btn-quiet">Cancel</button><button type="submit" class="btn btn-primary">Sign in</button></div>
+    </form>
+  </dialog>
+  <dialog id="setup-dialog" class="modal modal-wide" aria-labelledby="setup-title">
+    <h2 id="setup-title">Set up this station</h2>
+    <div id="setup-body"></div>
+  </dialog>
+  <dialog id="sat-dialog" class="modal modal-wide" aria-labelledby="sat-dialog-title">
+    <div class="modal-head"><h2 id="sat-dialog-title"></h2><button id="sat-dialog-close" type="button" class="btn btn-small">Close</button></div>
+    <div id="sat-dialog-body"></div>
+  </dialog>
+  <dialog id="confirm-dialog" class="modal" aria-labelledby="confirm-title">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-body" class="muted"></p>
+    <div class="modal-actions"><button id="confirm-cancel" type="button" class="btn btn-quiet">Cancel</button><button id="confirm-ok" type="button" class="btn btn-danger">Confirm</button></div>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <noscript>This console needs JavaScript.</noscript>
+</body>
+</html>
