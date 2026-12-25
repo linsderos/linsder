@@ -1,0 +1,21 @@
+# Build outputs
+dist/
+*.img
+*.img.gz
+*.iso
+*.sha256
+/linsderd
+/tmp/
+
+# Local dev data and secrets
+dev-data/
+.cache/
+.stage/
+.stage-apks.txt
+.stage-runtime-deps.txt
+.stage-native.stamp
+.DS_Store
+*.log
+config/linsder.conf
+config/*.env
+*.token

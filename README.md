@@ -1,0 +1,159 @@
+# Linsder
+
+**A radio ground station that starts from a USB stick.**
+
+Linsder turns a PC, a Raspberry Pi or another small ARM computer into a listening station. Plug in an RTL-SDR receiver, start the computer from the stick, and open the address it shows in any browser on your network. You see aircraft, satellites, ham radio and time signals as they arrive.
+
+It runs from memory and never touches the computer's own disk. Settings, pictures and logs are kept on the stick.
+
+[Website and downloads](https://nanobiolog.github.io/linsder-os/) | [Releases](https://github.com/nanobiolog/linsder-os/releases) | [Report a problem](https://github.com/nanobiolog/linsder-os/issues)
+
+![The aircraft page with a map, a list of flights and an emergency code](site/shots/aircraft.webp)
+
+*From the demo mode, where all signals are invented.*
+
+## What it does
+
+| Signal | Frequency | What you get |
+| --- | --- | --- |
+| Aircraft (ADS-B) | 1090 MHz | Offline map with height, speed, trails, reception range and emergency codes |
+| Aircraft text (ACARS) | about 131 MHz | Messages between airliners and the ground, with positions where they are given |
+| Weather satellites | 137.9 MHz | Automatic recordings of Meteor-M2 3 and 4, with coastlines drawn over the picture |
+| APRS | 144.8 or 144.39 MHz, 145.825 MHz | Positions and messages from ham stations, direct and through satellites |
+| FT8 and JS8 | shortwave | Weak signals from far away. JS8 is experimental |
+| Time signals | shortwave | Checks the station's clock by radio when there is no internet |
+
+One receiver can only be in one place on the dial. Linsder therefore patrols the signals you choose and interrupts the patrol for satellite passes. You can also keep it on one signal.
+
+The console has more to offer:
+
+- **Satellites:** pass predictions for weather, amateur and packet radio satellites, with fresh orbits every few hours or when you ask
+- **Shortwave:** space weather, a Kp forecast and an estimate for each band
+- **Sky:** sun, moon, meteor showers and eclipses for your position
+- **Clock:** UTC and local time, and a comparison with atomic clocks at national laboratories
+- **Tools:** antenna lengths, distances, locators and unit conversions
+- **Power:** battery level and watts, planned sleep, wake-up before a satellite pass, and a guard that switches off before the battery is empty
+- **Remote access:** optional, through your own Cloudflare Tunnel
+
+## Which file do I need?
+
+| Computer | File |
+| --- | --- |
+| Nearly every PC since 2006, Intel or AMD | `linsder-…-pc-x86_64.iso` |
+| Older 32-bit PCs with SSE2 | `linsder-…-pc-x86.iso` |
+| Raspberry Pi 3, 4, 5, 400, 500, Zero 2 W | `linsder-…-raspberrypi.img.gz` |
+| Other 64-bit ARM boards | `linsder-…-arm64-boards.img.gz` |
+
+The computer needs 1 GB of memory. The PC images start with BIOS and UEFI; switch Secure Boot off. 32-bit ARM boards, such as the first Raspberry Pi, the Pi 2 and the Pi Zero, are not supported.
+
+**How well is this tested?** Every image is started in an emulator before it is published: it is set up, switched off, started again, and checked for lost settings. The Raspberry Pi and ARM board images have not been tried on real boards yet. If you try one, please [say how it went](https://github.com/nanobiolog/linsder-os/issues).
+
+## Getting started
+
+You need a USB stick or SD card of 8 GB or more, an RTL-SDR receiver and an antenna. For shortwave, the receiver has to tune below 24 MHz, as the RTL-SDR Blog V4 does.
+
+1. **Download** the file for your computer and compare its SHA-256 with the one on the [website](https://nanobiolog.github.io/linsder-os/#download) or in `SHA256SUMS`.
+
+   ```sh
+   sha256sum FILE                     # Linux
+   shasum -a 256 FILE                 # macOS
+   certutil -hashfile FILE SHA256     # Windows
+   ```
+
+2. **Write it to the stick.** [balenaEtcher](https://etcher.balena.io) works on every system and accepts `.gz` files as they are. In Rufus, choose *DD image mode*. This erases the stick.
+
+3. **Set up Wi-Fi if you have no cable.** Open `linsder.conf` on the finished stick with a text editor and fill in `WIFI_SSID`, `WIFI_PSK` and `WIFI_COUNTRY`. If the station has no screen, set `ADMIN_PASSWORD` too.
+
+4. **Start the computer from the stick.** On most PCs, F12, F10 or Esc opens the start menu. The screen then shows an address and a first password.
+
+5. **Open the address** and sign in. Linsder asks for your position, which the maps and satellite passes need, and for a password of your own.
+
+### ARM boards that need a boot loader
+
+Boards with UEFI, or with U-Boot already on board, start from the card directly. Some others look for a boot loader at a fixed place on the card. Alpine's U-Boot files are in the `u-boot` folder of the card. Write the one for your board **after** you have written the image. `/dev/sdX` is the whole card, so check the name carefully:
+
+```sh
+# Allwinner, for example Pine A64, Orange Pi Zero 3, NanoPi NEO2
+sudo dd if=u-boot/BOARD/u-boot-sunxi-with-spl.bin of=/dev/sdX bs=1024 seek=8 conv=fsync
+
+# Rockchip: ROCKPro64, Pinebook Pro, ROC-CC and ROC-PC
+sudo dd if=u-boot/BOARD/u-boot-rockchip.bin of=/dev/sdX bs=32k seek=1 conv=fsync
+```
+
+## Settings on the stick
+
+`linsder.conf` is read at every start and can be edited on any computer. Everything in it is optional, and the file explains each line.
+
+| Setting | Meaning |
+| --- | --- |
+| `WIFI_SSID`, `WIFI_PSK`, `WIFI_COUNTRY`, `WIFI_BSSID` | Wi-Fi. A cable is always preferred while it has internet |
+| `IP_MODE`, `STATIC_IPS` | `dhcp` is normal. `static` and `auto` use the addresses you list |
+| `ADMIN_PASSWORD` | Password for the web page and SSH, at least 8 characters. It stays readable on the stick, so clear the line after the first start if others can reach it |
+| `TUNNEL_TOKEN` | Token of your own Cloudflare Tunnel |
+
+Everything else is set in the browser and kept in the `LINSDERDATA` partition, which Linsder makes in the free space of the stick at the first start.
+
+## Safety and privacy
+
+- There is no built-in password. Each station makes its own at the first start.
+- Visitors see nothing until you allow a read-only view in the settings.
+- The station contacts the internet for the time, satellite orbits and space weather. Nothing you receive is sent anywhere, and there is no usage tracking.
+- The web page uses plain HTTP, so keep it inside your own network. For access from outside, use a tunnel or a VPN instead of opening a port.
+- Rules about listening to radio signals and passing on what you hear differ between countries. Check yours.
+
+## If something does not work
+
+| Problem | Try this |
+| --- | --- |
+| The computer ignores the stick | Switch Secure Boot off, or write the stick again in DD image mode |
+| No address on the screen | Use a cable for the first start, or check `linsder.conf` |
+| "No receiver" | Another USB port, and a powered hub on small boards |
+| No satellite passes | Set the position under Settings |
+| Forgotten password | Write a new `ADMIN_PASSWORD` into `linsder.conf` and restart |
+| Settings are lost after a restart | The stick is too small for a data partition; use 8 GB or more |
+
+Logs are under Settings, or in `/var/log/linsderd.log` over SSH as `root`.
+
+## Building it yourself
+
+You need Docker. Results go to `dist/`.
+
+```sh
+./build.sh            # 64-bit PCs
+./build.sh x86        # 32-bit PCs
+./build.sh arm64      # Raspberry Pi and ARM boards, on an ARM computer
+```
+
+To try the console without a receiver, you only need Go:
+
+```sh
+cd server
+go run ./cmd/linsderd -demo -data /tmp/linsder -listen 127.0.0.1:8080     # password: demo
+```
+
+Tests:
+
+```sh
+cd server && go test ./...
+docker run --rm --privileged -v "$PWD":/work:ro alpine:3.23 sh /work/tests/net-sim.sh dhcp
+python3 tests/boot.py dist/linsder-…-pc-x86_64.iso     # needs QEMU and mtools
+sh tests/no-private-data.sh
+```
+
+| Folder | Contents |
+| --- | --- |
+| `server` | The station program in Go, with the web console inside |
+| `os` | Files, services and package list added to Alpine Linux, and the image layouts |
+| `build` | Scripts that compile the radio programs and assemble the images |
+| `config` | The settings file that ends up on the stick |
+| `tools` | The JS8 decoder and the map data converter |
+| `tests` | Simulated network, start test in an emulator, check for private data |
+| `site` | The website |
+
+## Credits and licence
+
+Linsder is made by **Atil Ihsan Yali, TA1CSF**.
+
+It is built on [Alpine Linux](https://alpinelinux.org) by Natanael Copa and the Alpine Linux developers, and uses radio programs by many others. [THIRD_PARTY.md](THIRD_PARTY.md) names them with their licences. Linsder is independent of Alpine Linux and not endorsed by it.
+
+Linsder's own code is free software under the [GNU General Public License, version 3](LICENSE).
