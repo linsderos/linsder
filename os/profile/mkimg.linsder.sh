@@ -51,7 +51,7 @@ build_linsderkernel() {
 profile_linsder() {
 	linsder_common
 	title="Linsder for PCs"
-	desc="Radio ground station that starts from a USB stick"
+	desc="Operating system for a radio ground station"
 	image_ext="iso"
 	output_format="iso"
 	arch="x86 x86_64"

@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Linsder, a radio ground station on a USB stick</title>
-  <meta name="description" content="Start any PC or Raspberry Pi from a stick or card and hear aircraft, satellites, ham radio and time signals in your browser. Free and open source.">
-  <meta property="og:title" content="Linsder, a radio ground station on a USB stick">
-  <meta property="og:description" content="Hear aircraft, satellites, ham radio and time signals in your browser, with a small USB receiver and a computer you already have.">
+  <title>Linsder, a radio ground station operating system</title>
+  <meta name="description" content="A Linux system for a USB stick or SD card. Start a PC or Raspberry Pi from it and follow aircraft, satellites, ham radio and time signals in your browser. Free and open source.">
+  <meta property="og:title" content="Linsder, a radio ground station operating system">
+  <meta property="og:description" content="A Linux system for a USB stick or SD card. With a small USB receiver it follows aircraft, satellites, ham radio and time signals and shows them in your browser.">
   <meta property="og:image" content="https://linsderos.github.io/linsder/shots/aircraft.webp">
   <meta name="theme-color" content="#E4EAED">
   <link rel="icon" href="icon.png" type="image/png" sizes="96x96">
@@ -27,7 +27,7 @@
   <main>
     <section class="intro wrap">
       <h1>Turn a computer you already have into a radio ground station</h1>
-      <p>Linsder starts from a USB stick or an SD card. With a small RTL-SDR receiver it listens to aircraft, satellites, ham radio and time signals, and shows everything in your browser. Nothing is installed on the computer.</p>
+      <p>Linsder is an operating system of its own, built on Linux. You install it on a USB stick or SD card, and the computer starts from that instead of its usual system. With a small RTL-SDR receiver it listens to aircraft, satellites, ham radio and time signals, and shows them in any browser on your network.</p>
       <p class="get"><a class="button" href="{{pc64_url}}">{{main_label}}</a> <a href="#download">Other computers and checksums</a></p>
     </section>
 
@@ -130,12 +130,12 @@
     <section class="wrap">
       <h2>Start</h2>
       <ol class="steps">
-        <li><strong>Write the file to a stick or card.</strong> Use 8 GB or more. <a href="https://etcher.balena.io">balenaEtcher</a> works on every system; in Rufus choose DD image mode. Everything on the stick is erased.</li>
+        <li><strong>Write the file to a stick or card.</strong> This installs Linsder on it and erases everything else there. Use 8 GB or more. <a href="https://etcher.balena.io">balenaEtcher</a> works on every system; in Rufus choose DD image mode.</li>
         <li><strong>No network cable?</strong> Open <code>linsder.conf</code> on the finished stick with a text editor and enter your Wi-Fi name and password.</li>
-        <li><strong>Plug in the receiver and start the computer from the stick.</strong> The key for the start menu is usually F12, F10 or Esc.</li>
+        <li><strong>Plug in the receiver and start the computer from the stick.</strong> The key for the start menu is usually F12, F10 or Esc. Linsder now runs in place of the usual system.</li>
         <li><strong>Open the address that appears on the screen.</strong> The first password is shown next to it. Then enter where the station is and choose your own password.</li>
       </ol>
-      <p>Settings, pictures and logs are kept on the stick. The computer's own disk is never touched.</p>
+      <p>Settings, pictures and logs are kept on the stick. Linsder does not change the computer's own disk: shut it down, remove the stick, and the computer starts its usual system again.</p>
     </section>
 
     <section class="wrap">

@@ -2,11 +2,11 @@
 
 # Linsder
 
-**A radio ground station that starts from a USB stick.**
+**An operating system that turns a computer into a radio ground station.**
 
-Linsder turns a PC, a Raspberry Pi or another small ARM computer into a listening station. Plug in an RTL-SDR receiver, start the computer from the stick, and open the address it shows in any browser on your network. You see aircraft, satellites, ham radio and time signals as they arrive.
+Linsder is a Linux system of its own, built on Alpine Linux. You install it on a USB stick or SD card and start a PC, a Raspberry Pi or another small ARM computer from it, instead of from the system it normally uses. Plug in an RTL-SDR receiver and open the address on the screen in any browser on your network. You see aircraft, satellites, ham radio and time signals as they arrive.
 
-It runs from memory and never touches the computer's own disk. Settings, pictures and logs are kept on the stick.
+Linsder loads into memory and keeps settings, pictures and logs on the stick. It does not change the computer's own disk: shut it down, remove the stick, and the computer starts its usual system again.
 
 [Website and downloads](https://linsderos.github.io/linsder/) | [Releases](https://github.com/linsderos/linsder/releases) | [Report a problem](https://github.com/linsderos/linsder/issues)
 
@@ -62,11 +62,11 @@ You need a USB stick or SD card of 8 GB or more, an RTL-SDR receiver and an ante
    certutil -hashfile FILE SHA256     # Windows
    ```
 
-2. **Write it to the stick.** [balenaEtcher](https://etcher.balena.io) works on every system and accepts `.gz` files as they are. In Rufus, choose *DD image mode*. This erases the stick.
+2. **Write it to the stick.** [balenaEtcher](https://etcher.balena.io) works on every system and accepts `.gz` files as they are. In Rufus, choose *DD image mode*. This installs Linsder on the stick or card and erases everything that was on it. If you want to keep the system of a Raspberry Pi, use another card.
 
 3. **Set up Wi-Fi if you have no cable.** Open `linsder.conf` on the finished stick with a text editor and fill in `WIFI_SSID`, `WIFI_PSK` and `WIFI_COUNTRY`. If the station has no screen, set `ADMIN_PASSWORD` too.
 
-4. **Start the computer from the stick.** On most PCs, F12, F10 or Esc opens the start menu. The screen then shows an address and a first password.
+4. **Start the computer from the stick.** On most PCs, F12, F10 or Esc opens the start menu. Linsder now runs in place of the usual system. The screen shows an address and a first password.
 
 5. **Open the address** and sign in. Linsder asks for your position, which the maps and satellite passes need, and for a password of your own.
 
