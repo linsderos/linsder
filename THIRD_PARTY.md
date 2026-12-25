@@ -31,6 +31,8 @@ Each package keeps its own licence. The main ones:
 | [ft8_lib](https://github.com/kgoba/ft8_lib) | FT8 | Karlis Goba, YL3JG | MIT |
 | [gfsk8-modem-clean](https://github.com/jfrancis42/gfsk8-modem-clean) | JS8 | J. Francis; protocol by Jordan Sherer, KN4CRD | GPL-3.0 |
 | [SatDump](https://github.com/SatDump/SatDump) | Weather satellites | Aang23 and contributors | GPL-3.0 |
+| [go-satellite](https://github.com/joshuaferrara/go-satellite) | Orbit calculations | Joshua Ferrara | BSD-2-Clause |
+| [Go](https://go.dev), x/crypto, x/image | The station program itself | The Go Authors | BSD-3-Clause |
 | [cloudflared](https://github.com/cloudflare/cloudflared) | Optional remote access | Cloudflare | Apache-2.0 |
 
 ## Data

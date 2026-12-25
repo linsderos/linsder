@@ -33,10 +33,11 @@ function row(frame) {
 function status() {
   if (!freq || !S.status) return;
   const r = S.status.radio, [a, b = ""] = (r.freq_mhz || 0).toFixed(6).split(".");
-  fill(freq, a + "." + b.slice(0, 3) + " " + b.slice(3), h("span", { class: "freq-unit" }, " MHz"));
+  if (r.freq_mhz) fill(freq, a + "." + b.slice(0, 3) + " " + b.slice(3), h("span", { class: "freq-unit" }, " MHz"));
+  else fill(freq, "Not listening");
   meta.textContent = r.label || modeName(r.mode);
   err.textContent = r.error || "";
-  if (!HAS_SPECTRUM.has(r.mode)) { note.textContent = modeName(r.mode) + " has no spectrum view"; note.hidden = false; } else if (note.textContent.includes("no spectrum")) note.textContent = "Waiting for the first spectrum line";
+  if (!HAS_SPECTRUM.has(r.mode)) { note.textContent = r.mode === "idle" ? "The spectrum appears here when the receiver runs" : modeName(r.mode) + " has no spectrum view"; note.hidden = false; } else if (/no spectrum|receiver runs/.test(note.textContent)) note.textContent = "Waiting for the first spectrum line";
   tick();
 }
 function tick() {

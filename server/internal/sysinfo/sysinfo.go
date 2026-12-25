@@ -297,21 +297,8 @@ func detectRTLSDR(demo bool) (bool, string) {
 	if demo {
 		return true, "RTL-SDR (simulated)"
 	}
-	if entries, err := os.ReadDir("/sys/bus/usb/devices"); err == nil {
-		for _, e := range entries {
-			vid, _ := os.ReadFile("/sys/bus/usb/devices/" + e.Name() + "/idVendor")
-			pid, _ := os.ReadFile("/sys/bus/usb/devices/" + e.Name() + "/idProduct")
-			v := strings.TrimSpace(string(vid))
-			p := strings.TrimSpace(string(pid))
-			if v == "0bda" && (p == "2838" || p == "2832") {
-				prod, _ := os.ReadFile("/sys/bus/usb/devices/" + e.Name() + "/product")
-				name := strings.TrimSpace(string(prod))
-				if name == "" {
-					name = "RTL-SDR (0bda:" + p + ")"
-				}
-				return true, name
-			}
-		}
+	if name, found, _ := FindReceiver(); found {
+		return true, name
 	}
 	return false, "No RTL-SDR USB device detected"
 }

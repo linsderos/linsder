@@ -16,25 +16,15 @@ import (
 	"github.com/nanobiolog/linsder-os/server/internal/decoders"
 	"github.com/nanobiolog/linsder-os/server/internal/dsp"
 	"github.com/nanobiolog/linsder-os/server/internal/store"
+	"github.com/nanobiolog/linsder-os/server/internal/sysinfo"
 )
 
-// dongleState looks for an RTL2832 device on the USB bus.
+// dongleState says whether a receiver is plugged in. Where that is unknown, the tool decides.
 func dongleState() (bool, string) {
-	entries, err := os.ReadDir("/sys/bus/usb/devices")
-	if err != nil {
-		return true, "" // cannot tell (not Linux): let the tool decide
+	if _, found, known := sysinfo.FindReceiver(); found || !known {
+		return true, ""
 	}
-	for _, e := range entries {
-		vid, _ := os.ReadFile("/sys/bus/usb/devices/" + e.Name() + "/idVendor")
-		pid, _ := os.ReadFile("/sys/bus/usb/devices/" + e.Name() + "/idProduct")
-		if strings.TrimSpace(string(vid)) == "0bda" {
-			switch strings.TrimSpace(string(pid)) {
-			case "2838", "2832":
-				return true, ""
-			}
-		}
-	}
-	return false, "No RTL-SDR found on USB. Plug in the dongle."
+	return false, "No receiver found. Plug an RTL-SDR stick into a USB port"
 }
 
 func biasTee(ctx context.Context, on bool) {

@@ -259,7 +259,7 @@ def test(m, wait):
     web.call("POST", "/api/password", {"current": password, "new": NEW_PASSWORD, "ssh": True})
 
     say("      checking programs and drivers over SSH")
-    probe = "for b in %s; do command -v $b >/dev/null || { echo \"$b absent\"; continue; }; timeout 60 $b --help >/dev/null 2>&1 </dev/null; echo \"$b $?\"; done; echo FW $(ls /lib/firmware/ | wc -l); echo FAILED $(rc-status --crashed 2>/dev/null | tr '\\n' ' '); echo UNAME $(uname -rm); echo SWAP $(grep -c zram /proc/swaps); echo OOM $(dmesg | grep -ci 'out of memory')" % " ".join(TOOLS)
+    probe = "PATH=/usr/local/sbin:/usr/local/bin:$PATH; for b in %s; do command -v $b >/dev/null || { echo \"$b absent\"; continue; }; timeout 60 $b --help >/dev/null 2>&1 </dev/null; echo \"$b $?\"; done; echo FW $(ls /lib/firmware/ | wc -l); echo FAILED $(rc-status --crashed 2>/dev/null | tr '\\n' ' '); echo UNAME $(uname -rm); echo SWAP $(grep -c zram /proc/swaps); echo OOM $(dmesg | grep -ci 'out of memory')" % " ".join(TOOLS)
     code, out, err = shell(m, NEW_PASSWORD, probe)
     expect(code == 0, "SSH accepts the new password " + err.strip()[:200])
     lines = dict(x.split(" ", 1) for x in out.strip().splitlines() if " " in x)
@@ -293,7 +293,7 @@ if __name__ == "__main__":
     p.add_argument("--uefi", action="store_true", help="PCs: start with UEFI instead of BIOS")
     p.add_argument("--uboot", action="store_true", help="ARM boards: start with U-Boot instead of UEFI")
     p.add_argument("--slow", action="store_true", help="emulate the processor instead of using KVM")
-    p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--port", type=int, default=18080)
     p.add_argument("--wait", type=int, default=600, help="seconds to wait for the web page")
     args = p.parse_args()
     work = tempfile.mkdtemp(prefix="linsder-boot-")
