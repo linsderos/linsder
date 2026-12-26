@@ -652,12 +652,17 @@ func (c *client) fr24Signup() error {
 	if err := os.MkdirAll(filepath.Dir(s.ConfigPath), 0o700); err != nil {
 		return err
 	}
+	if _, err := os.Stat(s.ConfigPath); os.IsNotExist(err) {
+		_ = os.WriteFile(s.ConfigPath, nil, 0o600)
+	}
 	fmt.Println(c.col(cBold+cAmber, "\nFlightradar24 official signup wizard"))
-	fmt.Println("Use these answers when fr24feed asks about your receiver:")
-	fmt.Printf("  • Receiver selection: %s (ModeS Beast TCP)\n", c.col(cBold, "4"))
-	fmt.Printf("  • Host / IP:          %s\n", c.col(cBold, fmt.Sprintf("127.0.0.1:%d", s.BeastPort)))
-	fmt.Println("  • RAW / BS streams:   no (Linsder handles decoding)")
-	fmt.Println("  • MLAT:               yes (unless feeding MLAT elsewhere)")
+	fmt.Println("Use these EXACT answers when fr24feed asks about your receiver:")
+	fmt.Printf("  • Step 4.1 Receiver:        %s  (ModeS Beast — DO NOT pick 1, it hangs on dump1090!)\n", c.col(cBold, "4"))
+	fmt.Printf("  • Step 4.2 Connection type: %s  (Network connection)\n", c.col(cBold, "1"))
+	fmt.Printf("  • Step 4.3A IP / hostname:  %s\n", c.col(cBold, "127.0.0.1"))
+	fmt.Printf("  • Step 4.3B Port number:    %s\n", c.col(cBold, strconv.Itoa(s.BeastPort)))
+	fmt.Println("  • Step 5.1 / 5.2 RAW / BS:  no  (Linsder handles decoding)")
+	fmt.Println("  • Step 1.3 MLAT:            yes (unless feeding MLAT elsewhere)")
 	fmt.Println()
 	c.inChild.Store(true)
 	cmd := exec.Command(s.BinaryPath, "--signup", "--adsb", "--config-file="+s.ConfigPath)
