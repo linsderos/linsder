@@ -112,20 +112,20 @@ type BulletinsConfig struct {
 	MaxCount        int     `json:"max_count"`
 }
 
-// GribConfig controls the local GRIB / Winlink forecast vault and optional NOAA GFS pulls.
+// GribConfig controls the offline local GRIB / Winlink forecast vault.
 type GribConfig struct {
-	AutoFetchGFS bool `json:"auto_fetch_gfs"`
+	AutoFetchGFS bool `json:"auto_fetch_gfs"` // kept for config compatibility; always off (HF/offline only)
 	FetchHours   int  `json:"fetch_hours"`
 	MaxStorageMB int  `json:"max_storage_mb"`
 }
 
-// PropConfig controls optional amateur HF propagation reports (PSK Reporter, WSPRnet, RBN).
+// PropConfig controls local HF digital reception reports (100% offline, RF only).
 type PropConfig struct {
-	Enabled       bool     `json:"enabled"`
-	Sources       []string `json:"sources"` // pskreporter, wsprnet, rbn
+	Enabled       bool     `json:"enabled"`        // kept for config compatibility; internet fetching removed
+	Sources       []string `json:"sources"`        // unused (local RF only)
 	Callsign      string   `json:"callsign"`
 	PollMin       int      `json:"poll_min"`
-	UploadEnabled bool     `json:"upload_enabled"` // explicit opt-in; requires real station callsign
+	UploadEnabled bool     `json:"upload_enabled"` // always off (no external uploads)
 }
 
 type Config struct {
@@ -215,10 +215,10 @@ func DefaultConfig() Config {
 			RTTYEnabled: true, CWEnabled: true, HFPacketEnabled: true, MaxCount: 1000,
 		},
 		Grib: GribConfig{
-			AutoFetchGFS: true, FetchHours: 6, MaxStorageMB: 250,
+			AutoFetchGFS: false, FetchHours: 6, MaxStorageMB: 250,
 		},
 		Prop: PropConfig{
-			Enabled: true, Sources: []string{"pskreporter", "wsprnet", "rbn"},
+			Enabled: false, Sources: []string{},
 			PollMin: 15, UploadEnabled: false,
 		},
 	}
@@ -341,7 +341,7 @@ func NewManager(dataDir string) (*Manager, error) {
 		m.cfg.Prop.PollMin = 15
 	}
 	if m.cfg.Prop.Sources == nil {
-		m.cfg.Prop.Sources = []string{"pskreporter", "wsprnet", "rbn"}
+		m.cfg.Prop.Sources = []string{}
 	}
 	if m.cfg.Radiofax.DisabledStations == nil {
 		m.cfg.Radiofax.DisabledStations = []string{}

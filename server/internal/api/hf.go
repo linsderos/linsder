@@ -41,7 +41,6 @@ func (s *Server) hfRoutes(mux *http.ServeMux, read, admin func(string, http.Hand
 	if s.x.Grib != nil {
 		read("GET /api/grib", s.handleGribList)
 		admin("POST /api/grib/upload", s.handleGribUpload)
-		admin("POST /api/grib/fetch", s.handleGribFetch)
 		read("GET /api/grib/{id}/download", s.handleGribDownload)
 		admin("DELETE /api/grib/{id}", s.handleGribDelete)
 		admin("POST /api/hfpacket/listen", s.handleHFPacketListen)
@@ -275,15 +274,6 @@ func (s *Server) handleGribUpload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, e)
 }
 
-func (s *Server) handleGribFetch(w http.ResponseWriter, r *http.Request) {
-	e, err := s.x.Grib.FetchGFS()
-	if err != nil {
-		fail(w, http.StatusConflict, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, e)
-}
-
 func (s *Server) handleGribDownload(w http.ResponseWriter, r *http.Request) {
 	e, path, err := s.x.Grib.FilePath(r.PathValue("id"))
 	if err != nil {
@@ -344,9 +334,5 @@ func (s *Server) handleProp(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePropRefresh(w http.ResponseWriter, r *http.Request) {
-	if err := s.x.Prop.Refresh(); err != nil {
-		fail(w, http.StatusConflict, err)
-		return
-	}
 	writeJSON(w, http.StatusOK, s.x.Prop.Get())
 }

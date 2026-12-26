@@ -25,7 +25,7 @@ Linsder loads into memory and keeps settings, pictures and logs on the stick. It
 | FT8 and JS8 | shortwave | Weak signals from far away. JS8 is experimental |
 | Radiofax (HF WEFAX) | shortwave | Scheduled and manual marine weather charts decoded by in-repo C11 `wefaxdecode`, with slant/centering/IOC/LPM controls and optional `.wav` dumps for `fldigi` |
 | NAVTEX / RTTY / CW | 518 kHz / HF | Coastal warnings, gale alerts, and synoptic text decoded by in-repo C11 decoders (`navtexdecode`, `rttydecode`, `cwdecode`), searchable and exportable as CSV/TXT |
-| Winlink & GRIB vault | local / optional GFS | Archive and inspect GRIB1/GRIB2 and Winlink text forecasts, optional NOAA GFS subset fetch, and passive 300-baud HF packet via Dire Wolf (two-way VARA HF / PACTOR TX requires a transceiver and modem) |
+| Winlink & GRIB vault | offline / HF packet | 100% offline archive and header inspector for GRIB1/GRIB2 and Winlink text forecasts plus passive 300-baud HF packet via Dire Wolf (zero internet downloads; two-way VARA HF / PACTOR TX requires a transceiver and modem) |
 | Time signals | shortwave | Checks the station's clock by radio when there is no internet, and verifies HF broadcast schedules |
 
 One receiver can only be in one place on the dial. Linsder therefore patrols the signals you choose and interrupts the patrol for satellite passes. You can also keep it on one signal.
@@ -33,8 +33,8 @@ One receiver can only be in one place on the dial. Linsder therefore patrols the
 The console has more to offer:
 
 - **Satellites:** pass predictions for weather, amateur and packet radio satellites, with fresh orbits every few hours or when you ask
-- **Shortwave:** space weather, a Kp forecast, band estimates, and optional read-only propagation reports (PSK Reporter, WSPRnet, RBN)
-- **Radiofax & HF Data:** propagation-aware HF broadcast scheduler, WEFAX charts with live slant/centering controls, NAVTEX/RTTY/CW bulletin archive, and GRIB/Winlink vault
+- **Shortwave:** space weather, a Kp forecast, band estimates, and 100% offline local RF reception reports built strictly from signals decoded by your own receiver
+- **Radiofax & HF Data:** offline propagation-aware HF broadcast scheduler, WEFAX charts with live slant/centering controls, NAVTEX/RTTY/CW bulletin archive, and offline GRIB/Winlink vault
 - **Activity:** live CPU, memory/zram swap, remaining storage and `/data` folder breakdown, network/disk rates, active decoder processes, and 15-minute charts
 - **Sky:** sun, moon, meteor showers and eclipses for your position
 - **Clock:** UTC and local time, and a comparison with atomic clocks at national laboratories
@@ -104,7 +104,7 @@ Everything else is set in the browser and kept in the `LINSDERDATA` partition, w
 
 - There is no built-in password. Each station makes its own at the first start.
 - Visitors see nothing until you allow a read-only view in the settings.
-- The station contacts the internet for the time, satellite orbits, space weather, and (when left enabled under Settings) NOAA GFS GRIB subsets and read-only propagation reports (PSK Reporter, WSPRnet, RBN). Spot uploading stays off unless you enable it with your own callsign. There is no usage tracking.
+- The station contacts the internet only for optional time, satellite orbits and space weather. All fax, text bulletins, GRIB archive files, and HF digital reception reports work strictly offline over RF (grid-down ready). Nothing you receive is sent anywhere, and there is no usage tracking.
 - The web page uses plain HTTP, so keep it inside your own network. For access from outside, use a tunnel or a VPN instead of opening a port.
 - Rules about listening to radio signals and passing on what you hear differ between countries. Check yours.
 

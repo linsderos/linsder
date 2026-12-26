@@ -62,7 +62,7 @@ func newRig(t *testing.T) *rig {
 	bulletins.Register(orch, bul)
 	gb := grib.New(cfg, st, dir, true, nil)
 	grib.RegisterPacket(orch)
-	pr := prop.New(cfg, dir, true, nil, nil)
+	pr := prop.New(cfg, st)
 	a := auth.NewService(cfg)
 	s := NewServer(cfg, st, a, orch, sv, tunnel.New(cfg, orch.Log, "80"), Extras{
 		Clock: clk, Weather: spacewx.New(dir, func(string) {}), Power: pw, Radiofax: fax, Bulletins: bul, Grib: gb, Prop: pr,
@@ -104,7 +104,7 @@ func TestLocked(t *testing.T) {
 	}
 	writes := []string{"/api/clock/check", "/api/clock/listen", "/api/clock/stop", "/api/tle/check", "/api/passes/active/stop",
 		"/api/radiofax/capture", "/api/radiofax/stop", "/api/radiofax/x/reprocess", "/api/bulletins/listen", "/api/bulletins/stop",
-		"/api/grib/upload", "/api/grib/fetch", "/api/hfpacket/listen", "/api/hfpacket/stop", "/api/prop/refresh",
+		"/api/grib/upload", "/api/hfpacket/listen", "/api/hfpacket/stop", "/api/prop/refresh",
 		"/api/spaceweather/refresh", "/api/mode", "/api/password", "/api/tunnel/restart", "/api/system/reboot", "/api/system/shutdown", "/api/power/plan", "/api/power/cancel"}
 	_ = r.cfg.Update(func(c *config.Config) { c.Security.PublicShowcase = true })
 	for _, p := range writes {

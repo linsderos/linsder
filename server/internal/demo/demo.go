@@ -527,16 +527,6 @@ func makeDemoHFData(fax *radiofax.Service, bul *bulletins.Service, gb *grib.Serv
 		}
 	}
 	if pr != nil {
-		now := time.Now().UTC()
-		snr1, snr2, snr3 := -14.0, -7.0, 18.0
-		pr.Set(prop.Data{
-			Updated: &now, Enabled: true, UploadEnabled: false, Target: "IO91",
-			UploadNote: "Demo data. Read-only by default.",
-			Spots: []prop.Spot{
-				{Source: "wsprnet", Time: now.Add(-3 * time.Minute), Band: "20m", FreqMHz: 14.0971, Mode: "WSPR", Sender: "G4ABC", Receiver: "DL1XYZ", SNR: &snr1, Grid: "IO91"},
-				{Source: "pskreporter", Time: now.Add(-5 * time.Minute), Band: "40m", FreqMHz: 7.0745, Mode: "FT8", Sender: "F4QRP", Receiver: "M0ABC", SNR: &snr2, Grid: "JN18"},
-				{Source: "rbn", Time: now.Add(-1 * time.Minute), Band: "20m", FreqMHz: 14.0251, Mode: "CW", Sender: "EA8ZZ", Receiver: "W3LPL", SNR: &snr3},
-			},
-		})
+		_ = pr // local RF reports are built automatically from decoded signals
 	}
 }

@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -29,7 +27,7 @@ type Entry struct {
 	ID         string    `json:"id"`
 	Filename   string    `json:"filename"`
 	StoredName string    `json:"stored_name"`
-	Source     string    `json:"source"` // upload, gfs_online, demo
+	Source     string    `json:"source"` // upload, hf_archive, demo
 	SizeBytes  int64     `json:"size_bytes"`
 	UploadedAt time.Time `json:"uploaded_at"`
 	Meta       Meta      `json:"meta"`
@@ -46,11 +44,13 @@ type Gateway struct {
 // Gateways lists representative HF data gateway bands for receive-only monitoring / external planning.
 var Gateways = []Gateway{
 	{Region: "North Atlantic / Europe", Mode: "VARA HF / PACTOR / Packet", DialMHz: "3.588 – 3.595, 7.048 – 7.055, 10.141 – 10.149, 14.103 – 14.110", Note: "Two-way TX requires a ham/marine transceiver & modem; RTL-SDR is receive-only"},
-	{Region: "US East / Caribbean", Mode: "VARA HF / PACTOR", DialMHz: "3.590, 7.101, 10.145, 14.098", Note: "Use Winlink Express / Pat externally to pull GRIB/text emails, then archive here"},
+	{Region: "US East / Caribbean", Mode: "VARA HF / PACTOR", DialMHz: "3.590, 7.101, 10.145, 14.098", Note: "Use Winlink Express / Pat externally to pull GRIB/text emails over HF, then archive here"},
 	{Region: "Pacific / Oceania", Mode: "VARA HF / PACTOR", DialMHz: "3.598, 7.089, 10.147, 14.106", Note: "Dial frequencies vary by license class and band plan"},
 	{Region: "Worldwide (HF Packet)", Mode: "300-baud AX.25 (AFSK 1600/1800 Hz)", DialMHz: "14.103 – 14.105 (USB), 10.147 (USB)", Note: "Passive receive supported locally via Dire Wolf (-B 300)"},
 }
 
+// Service manages the 100% offline GRIB & Winlink text forecast archive.
+// No internet requests are made.
 type Service struct {
 	cfg     *config.Manager
 	st      *store.Store
@@ -60,8 +60,6 @@ type Service struct {
 
 	mu      sync.Mutex
 	entries []Entry
-	busy    bool
-	lastErr string
 }
 
 func New(cfg *config.Manager, st *store.Store, dataDir string, demo bool, log func(string)) *Service {
@@ -95,7 +93,7 @@ func (s *Service) saveLocked() {
 func (s *Service) List() ([]Entry, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]Entry(nil), s.entries...), s.lastErr
+	return append([]Entry(nil), s.entries...), ""
 }
 
 func (s *Service) Save(filename, source string, data []byte) (Entry, error) {
@@ -192,101 +190,6 @@ func (s *Service) Prune(maxMB int) {
 	s.saveLocked()
 }
 
-// FetchGFS downloads a small regional 1.0° NOAA GFS surface wind + MSL pressure GRIB2 subset.
-func (s *Service) FetchGFS() (Entry, error) {
-	if s.demo {
-		return Entry{}, errors.New("demo mode does not download from NOAA")
-	}
-	st := s.cfg.Get().Station
-	if !st.Located() {
-		return Entry{}, errors.New("set station position before fetching regional GRIB")
-	}
-	s.mu.Lock()
-	if s.busy {
-		s.mu.Unlock()
-		return Entry{}, errors.New("GRIB download already running")
-	}
-	s.busy = true
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		s.busy = false
-		s.mu.Unlock()
-	}()
-
-	// Pick latest completed 6-hourly GFS cycle (4 h lag for publication).
-	cyc := time.Now().UTC().Add(-5 * time.Hour)
-	hr := (cyc.Hour() / 6) * 6
-	dayStr := cyc.Format("20060102")
-	hrStr := fmt.Sprintf("%02d", hr)
-	left := math.Max(-180, math.Floor(st.Lon-10))
-	right := math.Min(180, math.Ceil(st.Lon+10))
-	top := math.Min(90, math.Ceil(st.Lat+10))
-	bot := math.Max(-90, math.Floor(st.Lat-10))
-
-	url := fmt.Sprintf(
-		"https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_1p00.pl?dir=%%2Fgfs.%s%%2F%s%%2Fatmos&file=gfs.t%sz.pgrb2.1p00.f000&var_PRMSL=on&var_UGRD=on&var_VGRD=on&lev_10_m_above_ground=on&lev_mean_sea_level=on&subregion=&toplat=%.0f&leftlon=%.0f&rightlon=%.0f&bottomlat=%.0f",
-		dayStr, hrStr, hrStr, top, left, right, bot,
-	)
-	client := &http.Client{Timeout: 25 * time.Second}
-	resp, err := client.Get(url)
-	if err != nil {
-		s.setErr(err.Error())
-		return Entry{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		msg := fmt.Sprintf("NOAA NOMADS returned HTTP %d", resp.StatusCode)
-		s.setErr(msg)
-		return Entry{}, errors.New(msg)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxUploadBytes))
-	if err != nil {
-		s.setErr(err.Error())
-		return Entry{}, err
-	}
-	name := fmt.Sprintf("gfs-%s-%sz-1p00.grb2", dayStr, hrStr)
-	e, err := s.Save(name, "gfs_online", data)
-	if err != nil {
-		s.setErr(err.Error())
-		return Entry{}, err
-	}
-	s.setErr("")
-	if s.log != nil {
-		s.log("grib: fetched " + name)
-	}
-	return e, nil
-}
-
-func (s *Service) setErr(msg string) {
-	s.mu.Lock()
-	s.lastErr = msg
-	s.mu.Unlock()
-}
-
-// Run periodically pulls regional NOAA GFS GRIB2 when AutoFetchGFS is enabled.
-func (s *Service) Run(ctx context.Context, sane func(time.Time) bool) {
-	if s.demo {
-		return
-	}
-	for {
-		hrs := s.cfg.Get().Grib.FetchHours
-		if hrs < 3 {
-			hrs = 6
-		}
-		if s.cfg.Get().Grib.AutoFetchGFS && s.cfg.Get().Station.Located() && (sane == nil || sane(time.Now().UTC())) {
-			_, _ = s.FetchGFS()
-		}
-		t := time.NewTimer(time.Duration(hrs) * time.Hour)
-		select {
-		case <-ctx.Done():
-			t.Stop()
-			return
-		case <-t.C:
-		}
-	}
-}
-
 // RegisterPacket adds passive 300-baud HF AX.25 packet monitoring via Dire Wolf.
 func RegisterPacket(o *radio.Orchestrator) {
 	o.Register(radio.ModeDef{
@@ -299,7 +202,6 @@ func RegisterPacket(o *radio.Orchestrator) {
 			return 14.103
 		},
 		Run: func(ctx context.Context, e *radio.Env) error {
-			// Center audio tones around 1700 Hz (1600/1800 AFSK).
 			dialHz := strconv.FormatInt(int64(math.Round(e.FreqMHz*1e6-1700)), 10)
 			rtlArgs := []string{"-M", "usb", "-f", dialHz, "-s", "12000", "-E", "dc"}
 			if g := strings.TrimSpace(e.Cfg.SDR.Gain); g != "" && g != "auto" {

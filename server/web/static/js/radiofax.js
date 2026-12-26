@@ -271,8 +271,8 @@ function drawGrib() {
   const pktFreq = h("input", { type: "number", step: "0.001", value: "14.103" });
   const pktOn = S.status && S.status.radio && S.status.radio.mode === "hf_packet";
 
-  const upload = panel("Upload GRIB / Winlink forecast", h("span", { class: "muted small" }, "Max 25 MB · .grb/.grb2/.grib/.grib2/.txt/.eml"),
-    h("p", { class: "muted small" }, "RTL-SDR is receive-only: two-way VARA HF / PACTOR requests require a transmitter and external modem/software. Archive forecasts pulled externally here, or fetch a regional NOAA GFS wind/pressure subset below."),
+  const upload = panel("Offline GRIB / Winlink forecast vault", h("span", { class: "muted small" }, "100% offline · Max 25 MB · .grb/.grb2/.grib/.grib2/.txt/.eml"),
+    h("p", { class: "muted small" }, "HF-only mode: no forecasts are pulled from the internet. Archive GRIB or Winlink text files received externally over HF radio (Winlink Express, Pat, or serial/USB) for inspection and download, or monitor 300-baud HF packet below."),
     h("div", { class: "filter-bar" },
       fileIn,
       action("Upload file", "Uploading…", async () => {
@@ -283,13 +283,7 @@ function drawGrib() {
         fileIn.value = "";
         toast("Forecast archived");
         loadAll();
-      }, "btn-primary"),
-      action("Fetch NOAA GFS now", "Fetching…", async () => {
-        await post("/api/grib/fetch");
-        toast("Regional GFS GRIB2 saved");
-        loadAll();
-      })),
-    gr.error && h("p", { class: "form-error" }, "Last GFS pull: " + gr.error));
+      }, "btn-primary")));
 
   const files = gr.files || [];
   const table = panel("Archived forecasts & GRIB files", null,

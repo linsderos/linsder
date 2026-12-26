@@ -79,30 +79,25 @@ async function loadProp() {
 function drawProp() {
   if (!pbox || !propData) return;
   const spots = propData.spots || [];
-  const errs = Object.entries(propData.errors || {});
-  if (!propData.enabled) {
-    fill(pbox, h("p", { class: "muted" }, "Propagation reports (PSK Reporter, WSPRnet, RBN) are turned off in Settings."));
-    return;
-  }
+  const bands = propData.bands || [];
   fill(pbox,
     h("div", { class: "orbit-bar" },
-      tag("good", "Read-only" + (propData.target ? " · " + propData.target : "")),
-      propData.updated && h("span", { class: "muted small" }, "Updated " + ago(propData.updated)),
-      h("span", { class: "muted small" }, propData.upload_enabled ? "Spot upload ON" : "Spot upload OFF"),
-      action("Refresh spots", "Fetching…", async () => { propData = await post("/api/prop/refresh"); drawProp(); })),
-    errs.length > 0 && h("p", { class: "muted small" }, "Unavailable: " + errs.map(([k, v]) => `${k} (${v})`).join(", ")),
+      tag("good", "Offline · Local RF only" + (propData.target ? " · " + propData.target : "")),
+      propData.updated && h("span", { class: "muted small" }, "Last heard " + ago(propData.updated)),
+      action("Refresh", "Updating…", async () => { propData = await post("/api/prop/refresh"); drawProp(); })),
+    bands.length > 0 && h("div", { class: "stats" }, bands.slice(0, 8).map((b) =>
+      stat(b.band, num(b.count) + " heard", (b.best_snr != null ? "best " + num(b.best_snr) + " dB · " : "") + (b.modes || []).join(", ")))),
     spots.length ? h("div", { class: "table-wrap" }, h("table", { class: "data-table compact" },
-      h("thead", null, h("tr", null, h("th", null, "Network"), h("th", null, "Band"), h("th", null, "Mode"), h("th", null, "TX"), h("th", null, "RX"), h("th", { class: "num" }, "SNR"), h("th", null, "Time"))),
-      h("tbody", null, spots.slice(0, 30).map((s) => h("tr", null,
-        h("td", null, tag("fair", s.source)),
+      h("thead", null, h("tr", null, h("th", null, "Band"), h("th", null, "Mode"), h("th", null, "From / Header"), h("th", null, "Detail"), h("th", { class: "num" }, "SNR"), h("th", null, "Time"))),
+      h("tbody", null, spots.slice(0, 40).map((s) => h("tr", null,
         h("td", { class: "call-cell" }, s.band || (s.freq_mhz ? s.freq_mhz.toFixed(3) : "–")),
-        h("td", null, s.mode || "–"),
+        h("td", null, tag("fair", s.mode || "HF")),
         h("td", { class: "call-cell" }, s.sender || "–", s.grid && h("div", { class: "muted small" }, s.grid)),
-        h("td", null, s.receiver || "–"),
+        h("td", { class: "msg-cell small muted" }, s.message || "–"),
         h("td", { class: "num" }, s.snr == null ? "–" : num(s.snr) + " dB"),
         h("td", { class: "time-cell" }, stamp(s.time)))))))
-      : h("p", { class: "muted" }, "No propagation reports yet. Set a callsign or grid square in Settings, or click Refresh spots."),
-    h("p", { class: "muted small spacer-top" }, "Propagation telemetry from PSK Reporter, WSPRnet (wspr.live), and Reverse Beacon Network (not meteorology). Turn on or off under Settings → Radiofax & HF data."));
+      : h("p", { class: "muted" }, "No local HF or digital signals heard yet. Keep Auto patrol or Radiofax/NAVTEX/RTTY running — everything here comes strictly from your own antenna, with zero internet required."),
+    h("p", { class: "muted small spacer-top" }, "Grid-down ready: all fax, text bulletins, and digital reception reports rely solely on HF radio heard locally."));
 }
 async function loadHF() { wx = await api("/api/spaceweather"); drawHF(); }
 export const hf = {
@@ -116,7 +111,7 @@ export const hf = {
       drawStation(c, m, station());
     } });
     add(root, [head("Shortwave and space weather", "How the sun treats the HF bands today."), hbox,
-      panel("Amateur propagation reports (PSK Reporter · WSPRnet · RBN)", null, pbox),
+      panel("HF digital reception reports (local RF only)", null, pbox),
       h("div", { class: "two" }, panel("Beacons to test the bands", null, bnow, h("p", { class: "muted small" }, "Eighteen stations take turns in Morse code, each stepping from 100 W down to 0.1 W. Hearing one proves that path is open. Some may be off the air.")), panel("Day and night", null, h("div", { class: "map-panel" }, hmap.node), h("p", { class: "muted small" }, "Paths along the edge of night are often strongest.")))]);
   },
   show() { loadHF().catch((e) => fill(hbox, empty(e.message))); loadProp(); drawBeacons(); loadSky().then((s) => { sunAt = s.subsolar; hmap.redraw(); }).catch(() => { }); },

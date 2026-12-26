@@ -54,14 +54,8 @@ function buildForm() {
       check("bul_rtty", "Enable RTTY weather bulletins"),
       check("bul_cw", "Enable CW (Morse) decoder"),
       check("bul_pkt", "Enable passive 300-baud HF packet (Dire Wolf)"),
-      check("grib_auto", "Auto-fetch regional NOAA GFS GRIB2 wind/pressure when online"),
-      F("grib_hours", "NOAA GFS interval, hours", number({ min: 3, max: 168 })),
-      F("grib_mb", "GRIB vault cap, MB", number({ min: 20, max: 20000 })),
-      check("prop_enabled", "Enable read-only propagation reports (PSK Reporter / WSPRnet / RBN)"),
-      F("prop_call", "Propagation callsign override", text({ placeholder: "Optional; defaults to station call/grid" })),
-      F("prop_poll", "Propagation poll, minutes", number({ min: 5, max: 1440 })),
-      h("div", { class: "field full" }, h("span", null, "Propagation sources"), h("div", { class: "check-row" }, [["pskreporter", "PSK Reporter"], ["wsprnet", "WSPRnet"], ["rbn", "Reverse Beacon Network"]].map(([id, lbl]) => h("label", { class: "check-item" }, h("input", { type: "checkbox", name: "prop_src", value: id }), lbl)))),
-      check("prop_upload", "Allow spot uploading (requires valid station callsign; sends heard spots externally)")),
+      F("grib_mb", "GRIB vault cap, MB", number({ min: 20, max: 20000 }), "Local archive only — zero internet downloads"),
+      h("p", { class: "muted small full" }, "Grid-down HF-only mode: WEFAX charts, NAVTEX/RTTY/CW bulletins, GRIB archive, and HF digital reception reports use zero internet connections. All decoded reports come strictly from your local receiver.")),
     h("fieldset", { class: "panel form-grid" }, h("legend", null, "Remote access"), tun = h("div", { class: "orbit-bar full" }), F("tunnel_mode", "Address", select([["token", "Permanent address"], ["quick", "Temporary address, new at each start"], ["disabled", "Home network only"]])), F("tunnel_domain", "Address name", text({ placeholder: "radio.example.com" })), F("tunnel_token", "Tunnel token", h("input", { type: "password", autocomplete: "off", placeholder: "Leave empty to keep the saved one" }), "", "wide"),
       check("public_showcase", "Let anyone with the address watch without a password. Settings stay locked.")),
     h("div", { class: "save-bar" }, h("button", { type: "submit", class: "btn btn-primary" }, "Save settings")));
@@ -95,17 +89,7 @@ async function loadForm() {
     e.bul_pkt.checked = !!cfg.bulletins.hf_packet_enabled;
   }
   if (cfg.grib) {
-    e.grib_auto.checked = !!cfg.grib.auto_fetch_gfs;
-    e.grib_hours.value = String(cfg.grib.fetch_hours || 6);
     e.grib_mb.value = String(cfg.grib.max_storage_mb || 250);
-  }
-  if (cfg.prop) {
-    e.prop_enabled.checked = !!cfg.prop.enabled;
-    e.prop_call.value = cfg.prop.callsign || "";
-    e.prop_poll.value = String(cfg.prop.poll_min || 15);
-    e.prop_upload.checked = !!cfg.prop.upload_enabled;
-    const srcs = cfg.prop.sources || [];
-    form.querySelectorAll("[name=prop_src]").forEach((c) => { c.checked = srcs.includes(c.value); });
   }
   fill(e.radio_station, clk.stations.map((s) => h("option", { value: s.id }, `${s.name}, ${s.freq_mhz} MHz`)));
   e.radio_station.value = cfg.time.radio_station; e.zone.value = cfg.time.zone; e.ntp.value = cfg.time.ntp_servers.join("\n");
@@ -122,8 +106,7 @@ async function save(ev) {
     tunnel: { mode: e.tunnel_mode.value, custom_domain: e.tunnel_domain.value.trim() },
     radiofax: { auto_capture: e.rfax_auto.checked, save_wav: e.rfax_wav.checked, yield_to_sats: e.rfax_yield.checked, clock_check: e.rfax_clk.checked, default_ioc: n("rfax_ioc"), default_lpm: n("rfax_lpm"), max_storage_mb: n("rfax_mb") },
     bulletins: { auto_capture: e.bul_auto.checked, navtex_enabled: e.bul_navtex.checked, navtex_freq_khz: n("bul_navtex_khz"), rtty_enabled: e.bul_rtty.checked, cw_enabled: e.bul_cw.checked, hf_packet_enabled: e.bul_pkt.checked },
-    grib: { auto_fetch_gfs: e.grib_auto.checked, fetch_hours: n("grib_hours"), max_storage_mb: n("grib_mb") },
-    prop: { enabled: e.prop_enabled.checked, callsign: e.prop_call.value.trim(), poll_min: n("prop_poll"), upload_enabled: e.prop_upload.checked, sources: [...form.querySelectorAll("[name=prop_src]:checked")].map((c) => c.value) }
+    grib: { max_storage_mb: n("grib_mb") }
   };
   if (e.tunnel_token.value.trim()) next.tunnel.token = e.tunnel_token.value.trim();
   // Send only what changed: touching the receiver or the tunnel restarts them.

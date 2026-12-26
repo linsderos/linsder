@@ -85,9 +85,7 @@ func main() {
 	bulletins.Register(orch, bulSvc)
 	gribSvc := grib.New(cfg, st, *dataDir, *demoMode, orch.Log.Add)
 	grib.RegisterPacket(orch)
-	propSvc := prop.New(cfg, *dataDir, *demoMode, orch.Log.Add, func() {
-		st.Broadcast(store.SSEMessage{Type: "prop", Data: map[string]bool{"ok": true}})
-	})
+	propSvc := prop.New(cfg, st)
 	faxSvc := radiofax.New(cfg, st, orch, *dataDir, *demoMode, radiofax.SchedulerDeps{
 		Bands:     func() []spacewx.Band { return wx.Get().Bands },
 		ClockSane: sats.ClockSane,
@@ -138,8 +136,6 @@ func main() {
 	go satSvc.TrackSatAPRS(ctx)
 	go clk.Run(ctx)
 	go faxSvc.Run(ctx)
-	go gribSvc.Run(ctx, sats.ClockSane)
-	go propSvc.Run(ctx, sats.ClockSane)
 	powerDone := make(chan struct{})
 	go func() { pow.Run(ctx); close(powerDone) }()
 	if !*demoMode {

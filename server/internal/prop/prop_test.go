@@ -1,49 +1,31 @@
 package prop
 
 import (
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/linsderos/linsder/server/internal/config"
+	"github.com/linsderos/linsder/server/internal/store"
 )
 
-func TestParsers(t *testing.T) {
-	wspr := `{"data":[{"time":"2026-12-26 12:00:00","frequency":14097100,"snr":-12,"tx_sign":"G4ABC","rx_sign":"DL1XYZ","tx_loc":"IO91"}]}`
-	sp, err := parseWSPRLive(strings.NewReader(wspr))
-	if err != nil || len(sp) != 1 || sp[0].Band != "20m" || sp[0].Sender != "G4ABC" {
-		t.Fatalf("wspr parse failed: %v %+v", err, sp)
+func TestBuildLocalOfflineReports(t *testing.T) {
+	now := time.Now().UTC()
+	snr1, snr2, snr3 := -12.0, -4.0, 15.0
+	sigs := []store.SignalEvent{
+		{Timestamp: now, Mode: "ft8", FreqMHz: 14.074, Callsign: "G4ABC", Grid: "IO91", SNR: &snr1, Message: "CQ G4ABC IO91"},
+		{Timestamp: now, Mode: "js8", FreqMHz: 14.078, Callsign: "DL1XYZ", SNR: &snr2, Message: "@ALLCALL WX OK"},
+		{Timestamp: now, Mode: "navtex", FreqMHz: 0.518, Callsign: "IB42", SNR: &snr3, Message: "GALE WARNING"},
+		{Timestamp: now, Mode: "acars", FreqMHz: 131.725, Callsign: "BAW123", Message: "ignored VHF"},
 	}
-	psk := `<receptionReports><receptionReport senderCallsign="F4ABC" receiverCallsign="M0XYZ" frequency="7074500" mode="FT8" sNR="-8" senderLocator="JN18" flowStartSeconds="1766750400"/></receptionReports>`
-	pp, err := parsePSKReporterXML(strings.NewReader(psk))
-	if err != nil || len(pp) != 1 || pp[0].Band != "40m" || pp[0].Mode != "FT8" {
-		t.Fatalf("psk parse failed: %v %+v", err, pp)
+	d := BuildLocal(sigs, "KN30")
+	if !d.Offline || d.UploadEnabled || len(d.Spots) != 3 {
+		t.Fatalf("unexpected local report: offline=%v upload=%v spots=%d", d.Offline, d.UploadEnabled, len(d.Spots))
 	}
-	rbn, ok := parseRBNLine("DX de W3LPL-#:   14025.1  EA8ZZ        CW    18 dB  22 WPM  CQ      1201Z", time.Now())
-	if !ok || rbn.Band != "20m" || rbn.Sender != "EA8ZZ" || rbn.Mode != "CW" {
-		t.Fatalf("rbn parse failed: ok=%v %+v", ok, rbn)
+	if len(d.Bands) != 2 || d.Bands[0].Band != "20m/HF" || d.Bands[0].Count != 2 || *d.Bands[0].BestSNR != -4.0 {
+		t.Fatalf("unexpected band summary: %+v", d.Bands)
 	}
-}
-
-func TestDisabledDoesNoRefresh(t *testing.T) {
-	dir := t.TempDir()
-	cfg, _ := config.NewManager(dir)
-	_ = cfg.Update(func(c *config.Config) { c.Prop.Enabled = false })
-	svc := New(cfg, dir, false, nil, nil)
-	if err := svc.Refresh(); err == nil {
-		t.Fatal("expected error when disabled")
-	}
-}
-
-func TestTargetLabelSWLFallback(t *testing.T) {
-	c := config.DefaultConfig()
-	c.Station.Callsign = "SWL-X140"
-	c.Station.Grid = "KN30is"
-	if got := targetLabel(c); got != "KN30" {
-		t.Fatalf("expected KN30 fallback for SWL callsign, got %q", got)
-	}
-	c.Prop.Callsign = "G4ABC"
-	if got := targetLabel(c); got != "G4ABC" {
-		t.Fatalf("expected explicit Prop.Callsign override, got %q", got)
+	for _, sp := range d.Spots {
+		if sp.Source != "local_rf" || sp.Receiver != "KN30" {
+			t.Fatalf("unexpected spot source/rx: %+v", sp)
+		}
 	}
 }
