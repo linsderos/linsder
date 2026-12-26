@@ -570,6 +570,13 @@ func (m *Manager) Run(ctx context.Context) {
 			m.runDemo(ctx, c)
 			continue
 		}
+		if _, err := os.Stat("/bin/bash"); err != nil {
+			m.setState(false, "fr24feed requires /bin/bash (run 'apk add --no-cache bash' over SSH, or upgrade to Linsder 1.3.2+)", FeedStats{}, false)
+			if !m.wait(ctx, 30*time.Second) {
+				return
+			}
+			continue
+		}
 
 		iniPath, err := m.writeConfig(c)
 		if err != nil {
