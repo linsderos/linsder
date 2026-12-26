@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -11,14 +12,17 @@ import (
 	"net/http/cookiejar"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"time"
 )
 
-// linsder-cli is a zero-dependency interactive terminal menu & scriptable CLI for Linsder.
-// Connects directly to the station's HTTP API (default http://127.0.0.1:80).
+// linsder-cli (aliased as `linsder`) is a zero-dependency interactive terminal
+// menu & scriptable CLI for Linsder. Talks directly to http://127.0.0.1:80.
 
 type client struct {
 	base    string
@@ -27,6 +31,9 @@ type client struct {
 	in      *bufio.Reader
 	noTTY   bool
 	welcome bool
+	authed  bool
+	sigCh   chan os.Signal
+	inChild atomic.Bool
 }
 
 const (
@@ -38,7 +45,10 @@ const (
 	cCyan   = "\033[36m"
 	cRed    = "\033[31m"
 	cBlue   = "\033[34m"
+	cInvert = "\033[7m"
 	clrScr  = "\033[2J\033[H"
+	hideCur = "\033[?25l"
+	showCur = "\033[?25h"
 )
 
 func (c *client) col(code, s string) string {
@@ -46,6 +56,16 @@ func (c *client) col(code, s string) string {
 		return s
 	}
 	return code + s + cReset
+}
+
+func (c *client) printExitHint() {
+	if !c.noTTY {
+		fmt.Print(showCur)
+	}
+	fmt.Println()
+	fmt.Println(c.col(cBold+cAmber, "Returned to shell."))
+	fmt.Printf("Reopen menu anytime:  %s   (shortcut: %s)\n", c.col(cBold+cCyan, "linsder"), c.col(cBold+cCyan, "l"))
+	fmt.Println(c.col(cDim, "Quick commands: linsder status · linsder fr24 · linsder mode adsb · linsder logs"))
 }
 
 func (c *client) req(method, path string, body any, out any) error {
@@ -121,73 +141,168 @@ func fmtBytes(b int64) string {
 	return fmt.Sprintf("%d KB", b/1024)
 }
 
-func (c *client) prompt(label string) string {
+func (c *client) prompt(label string) (string, error) {
 	fmt.Print(label)
-	line, _ := c.in.ReadString('\n')
-	return strings.TrimSpace(line)
+	line, err := c.in.ReadString('\n')
+	if err != nil {
+		if len(line) == 0 {
+			return "", errInterrupt
+		}
+	}
+	return strings.TrimSpace(line), nil
 }
 
-func (c *client) waitKey() {
-	fmt.Print(c.col(cDim, "\nPress Enter to return to menu…"))
-	_, _ = c.in.ReadString('\n')
+func (c *client) waitKey(raw bool) keyEvent {
+	fmt.Print(c.col(cDim, "\n[r] Refresh · [Enter / b / q] Back · [Ctrl+C] Shell"))
+	if raw {
+		return readRawKey()
+	}
+	fmt.Print(": ")
+	line, err := c.in.ReadString('\n')
+	if err != nil {
+		return keyEvent{kind: keyCtrlC}
+	}
+	s := strings.ToLower(strings.TrimSpace(line))
+	switch s {
+	case "r":
+		return keyEvent{kind: keyRune, ch: 'r'}
+	case "q", "b":
+		return keyEvent{kind: keyRune, ch: 'q'}
+	default:
+		return keyEvent{kind: keyEnter}
+	}
+}
+
+func (c *client) signInInteractive() error {
+	pw, err := readSecret("Admin password (hidden): ")
+	if err != nil {
+		return err
+	}
+	if pw == "" {
+		return errors.New("cancelled")
+	}
+	var out map[string]any
+	if err := c.req("POST", "/api/login", map[string]string{"password": pw}, &out); err != nil {
+		return err
+	}
+	c.authed = true
+	return nil
+}
+
+func (c *client) ensureAuth() error {
+	if c.authed {
+		return nil
+	}
+	var sess struct {
+		Authenticated bool `json:"authenticated"`
+	}
+	if err := c.req("GET", "/api/session", nil, &sess); err == nil && sess.Authenticated {
+		c.authed = true
+		return nil
+	}
+	fmt.Println(c.col(cAmber, "Admin sign-in required for this action."))
+	return c.signInInteractive()
+}
+
+type statusPayload struct {
+	Version       string `json:"version"`
+	Authenticated bool   `json:"authenticated"`
+	Station       struct {
+		Name     string  `json:"name"`
+		Callsign string  `json:"callsign"`
+		Grid     string  `json:"grid"`
+		Lat      float64 `json:"lat"`
+		Lon      float64 `json:"lon"`
+	} `json:"station"`
+	Radio struct {
+		Mode    string  `json:"mode"`
+		Label   string  `json:"label"`
+		FreqMHz float64 `json:"freq_mhz"`
+		Running bool    `json:"running"`
+		Error   string  `json:"error"`
+	} `json:"radio"`
+	Sys struct {
+		CPUPercent  float64 `json:"cpu_percent"`
+		TempC       float64 `json:"temp_c"`
+		MemUsedMB   uint64  `json:"mem_used_mb"`
+		MemTotalMB  uint64  `json:"mem_total_mb"`
+		DiskFreeMB  uint64  `json:"disk_free_mb"`
+		DiskTotalMB uint64  `json:"disk_total_mb"`
+		DiskUsedPct float64 `json:"disk_used_pct"`
+		RTLSDRFound bool    `json:"rtlsdr_found"`
+		RTLSDRModel string  `json:"rtlsdr_model"`
+		LocalIP     string  `json:"local_ip"`
+	} `json:"sys"`
+	Stats struct {
+		TotalSignals int `json:"total_signals"`
+		ActiveFlight int `json:"active_flights"`
+		SatPasses    int `json:"sat_passes"`
+	} `json:"stats"`
+}
+
+func (c *client) fetchStatus() (statusPayload, error) {
+	var st statusPayload
+	err := c.req("GET", "/api/status", nil, &st)
+	if err == nil {
+		c.authed = st.Authenticated
+	}
+	return st, err
 }
 
 func (c *client) showStatus() error {
-	var st struct {
-		Version string `json:"version"`
-		Station struct {
-			Name     string  `json:"name"`
-			Callsign string  `json:"callsign"`
-			Grid     string  `json:"grid"`
-			Lat      float64 `json:"lat"`
-			Lon      float64 `json:"lon"`
-		} `json:"station"`
-		Radio struct {
-			Mode    string  `json:"mode"`
-			Label   string  `json:"label"`
-			FreqMHz float64 `json:"freq_mhz"`
-			Running bool    `json:"running"`
-			Error   string  `json:"error"`
-		} `json:"radio"`
-		Sys struct {
-			CPUPercent  float64 `json:"cpu_percent"`
-			TempC       float64 `json:"temp_c"`
-			MemUsedMB   uint64  `json:"mem_used_mb"`
-			MemTotalMB  uint64  `json:"mem_total_mb"`
-			DiskFreeMB  uint64  `json:"disk_free_mb"`
-			DiskTotalMB uint64  `json:"disk_total_mb"`
-			DiskUsedPct float64 `json:"disk_used_pct"`
-			RTLSDRFound bool    `json:"rtlsdr_found"`
-			RTLSDRModel string  `json:"rtlsdr_model"`
-			LocalIP     string  `json:"local_ip"`
-		} `json:"sys"`
-		Stats struct {
-			TotalSignals int `json:"total_signals"`
-			ActiveFlight int `json:"active_flights"`
-			SatPasses    int `json:"sat_passes"`
-		} `json:"stats"`
-	}
-	if err := c.req("GET", "/api/status", nil, &st); err != nil {
+	st, err := c.fetchStatus()
+	if err != nil {
 		return err
 	}
+	c.renderStatusHeader(st, nil)
+	return nil
+}
+
+func (c *client) renderStatusHeader(st statusPayload, fr *fr24Status) {
 	rxState := c.col(cGreen, "● LIVE")
 	if !st.Radio.Running {
 		rxState = c.col(cDim, "○ IDLE")
+	}
+	authTag := c.col(cDim, "○ locked")
+	if st.Authenticated {
+		authTag = c.col(cGreen, "● admin")
 	}
 	memPct := 0.0
 	if st.Sys.MemTotalMB > 0 {
 		memPct = float64(st.Sys.MemUsedMB) / float64(st.Sys.MemTotalMB) * 100
 	}
-	fmt.Printf("%s  %s (%s)\n", c.col(cBold+cAmber, "LINSDER"), st.Station.Name, st.Version)
-	fmt.Printf("  Receiver : %s  %s  %.4f MHz  [%s]\n", rxState, st.Radio.Label, st.Radio.FreqMHz, st.Sys.RTLSDRModel)
+	w := termWidth()
+	rule := strings.Repeat("─", w)
+	fmt.Printf("%s  %s (%s)  %s\n", c.col(cBold+cAmber, "LINSDER"), st.Station.Name, st.Version, authTag)
+	fmt.Println(c.col(cBlue, rule))
+	fmt.Printf("  RX      : %s  %s  %.4f MHz  [%s]\n", rxState, st.Radio.Label, st.Radio.FreqMHz, st.Sys.RTLSDRModel)
 	if st.Radio.Error != "" {
-		fmt.Printf("  Error    : %s\n", c.col(cRed, st.Radio.Error))
+		fmt.Printf("  Error   : %s\n", c.col(cRed, st.Radio.Error))
 	}
-	fmt.Printf("  CPU      : %s %.1f%%   Temp: %.1f°C\n", bar(st.Sys.CPUPercent, 18), st.Sys.CPUPercent, st.Sys.TempC)
-	fmt.Printf("  RAM      : %s %s / %s\n", bar(memPct, 18), fmtMB(st.Sys.MemUsedMB), fmtMB(st.Sys.MemTotalMB))
-	fmt.Printf("  Storage  : %s %s free (%.1f%% used)\n", bar(st.Sys.DiskUsedPct, 18), fmtMB(st.Sys.DiskFreeMB), st.Sys.DiskUsedPct)
-	fmt.Printf("  Counts   : %d signals · %d aircraft · %d sat passes · IP %s\n", st.Stats.TotalSignals, st.Stats.ActiveFlight, st.Stats.SatPasses, st.Sys.LocalIP)
-	return nil
+	fmt.Printf("  CPU     : %s %5.1f%%   Temp %.1f°C\n", bar(st.Sys.CPUPercent, 16), st.Sys.CPUPercent, st.Sys.TempC)
+	fmt.Printf("  RAM     : %s %s / %s\n", bar(memPct, 16), fmtMB(st.Sys.MemUsedMB), fmtMB(st.Sys.MemTotalMB))
+	fmt.Printf("  Storage : %s %s free (%.1f%% used)\n", bar(st.Sys.DiskUsedPct, 16), fmtMB(st.Sys.DiskFreeMB), st.Sys.DiskUsedPct)
+	fmt.Printf("  Counts  : %d signals · %d aircraft · %d sat passes · IP %s\n", st.Stats.TotalSignals, st.Stats.ActiveFlight, st.Stats.SatPasses, st.Sys.LocalIP)
+	if fr != nil {
+		var ftxt string
+		switch {
+		case fr.Connected:
+			ftxt = c.col(cGreen, fmt.Sprintf("● Sharing (%s · %d AC)", fr.RadarCode, fr.TrackedAC))
+		case fr.Installing:
+			ftxt = c.col(cCyan, "≈ Installing official fr24feed…")
+		case fr.Enabled:
+			if fr.Error != "" {
+				ftxt = c.col(cRed, "✕ "+fr.Error)
+			} else {
+				ftxt = c.col(cAmber, "≈ "+fr.FeedStatus)
+			}
+		case fr.BeastLAN:
+			ftxt = c.col(cCyan, fmt.Sprintf("LAN Beast %s:%d", fr.LocalIP, fr.BeastPort))
+		default:
+			ftxt = c.col(cDim, "○ Off")
+		}
+		fmt.Printf("  FR24    : %s\n", ftxt)
+	}
 }
 
 func (c *client) showActiveSat() error {
@@ -295,7 +410,7 @@ func (c *client) showActivity() error {
 	fmt.Printf("  I/O     : Net Rx %.1f / Tx %.1f KB/s · Disk R %.1f / W %.1f KB/s\n", s.NetRxKBps, s.NetTxKBps, s.DiskReadKBps, s.DiskWriteKBps)
 	fmt.Println(c.col(cBold, "\n  /data Breakdown:"))
 	for _, f := range rep.Folders {
-		fmt.Printf("    %-22s %7.1f MB\n", f.Label, f.MB)
+		fmt.Printf("    %-24s %7.1f MB\n", f.Label, f.MB)
 	}
 	if len(rep.Procs) > 0 {
 		fmt.Println(c.col(cBold, "\n  Processes:"))
@@ -401,9 +516,10 @@ func (c *client) showLogs() error {
 	if err := c.req("GET", "/api/logs", nil, &l); err != nil {
 		return err
 	}
+	fmt.Println(c.col(cBold+cAmber, "RECEIVER LOG (LATEST 30 LINES)"))
 	start := 0
-	if len(l.Lines) > 25 {
-		start = len(l.Lines) - 25
+	if len(l.Lines) > 30 {
+		start = len(l.Lines) - 30
 	}
 	for _, line := range l.Lines[start:] {
 		fmt.Println("  " + line)
@@ -484,9 +600,9 @@ func (c *client) showFR24() error {
 	}
 	fmt.Println()
 	fmt.Println(c.col(cDim, "  Steps: 1) Account: "+s.ShareURL))
-	fmt.Println(c.col(cDim, "         2) Install: linsder-cli fr24 install"))
-	fmt.Println(c.col(cDim, "         3) Signup:  linsder-cli fr24 signup   (or paste key in Web Settings)"))
-	fmt.Println(c.col(cDim, "         4) Enable:  linsder-cli fr24 enable && linsder-cli mode adsb"))
+	fmt.Println(c.col(cDim, "         2) Install: linsder fr24 install"))
+	fmt.Println(c.col(cDim, "         3) Signup:  linsder fr24 signup   (or paste key in Web Settings)"))
+	fmt.Println(c.col(cDim, "         4) Enable:  linsder fr24 enable && linsder mode adsb"))
 	return nil
 }
 
@@ -511,7 +627,7 @@ func (c *client) fr24Install() error {
 			}
 		}
 	}
-	return fmt.Errorf("installation is still running; check 'linsder-cli fr24 status'")
+	return fmt.Errorf("installation is still running; check 'linsder fr24 status'")
 }
 
 func (c *client) fr24Signup() error {
@@ -543,18 +659,21 @@ func (c *client) fr24Signup() error {
 	fmt.Println("  • RAW / BS streams:   no (Linsder handles decoding)")
 	fmt.Println("  • MLAT:               yes (unless feeding MLAT elsewhere)")
 	fmt.Println()
+	c.inChild.Store(true)
 	cmd := exec.Command(s.BinaryPath, "--signup", "--adsb", "--config-file="+s.ConfigPath)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	c.inChild.Store(false)
+	if err != nil {
 		return fmt.Errorf("fr24feed signup ended: %w", err)
 	}
 	if err := c.req("POST", "/api/fr24/import-key", map[string]any{}, &s); err != nil {
 		return fmt.Errorf("could not import sharing key into Linsder: %w", err)
 	}
 	fmt.Println(c.col(cGreen, "\nSharing key imported into Linsder."))
-	fmt.Println("Next: run 'linsder-cli fr24 enable && linsder-cli mode adsb' (or enable in Web Settings).")
+	fmt.Println("Next: run 'linsder fr24 enable && linsder mode adsb' (or enable in Web Settings).")
 	return nil
 }
 
@@ -589,25 +708,268 @@ func (c *client) fr24Command(args []string) error {
 		fmt.Println(c.col(cGreen, "Official fr24feed uninstalled."))
 		return nil
 	default:
-		return fmt.Errorf("usage: linsder-cli fr24 [status|install|signup|enable|disable|uninstall]")
+		return fmt.Errorf("usage: linsder fr24 [status|install|signup|enable|disable|uninstall]")
 	}
 }
 
-func (c *client) setModeMenu() error {
-	modes := []string{"auto", "adsb", "acars", "aprs", "sat_aprs", "ft8", "js8", "idle"}
-	fmt.Println(c.col(cBold, "\nSelect receiver mode:"))
+type menuItem struct {
+	section string
+	key     string
+	label   string
+	hint    string
+}
+
+func (c *client) pickMenu(title string, renderHeader func(), items []menuItem, startIdx int) (key string, nextIdx int, interrupted bool) {
+	restore, raw := enterRaw()
+	defer restore()
+	if !c.noTTY {
+		fmt.Print(hideCur)
+		defer fmt.Print(showCur)
+	}
+	idx := startIdx
+	if idx < 0 || idx >= len(items) {
+		idx = 0
+	}
+	for {
+		if !c.noTTY {
+			fmt.Print(clrScr)
+		}
+		if renderHeader != nil {
+			renderHeader()
+		}
+		w := termWidth()
+		rule := strings.Repeat("─", w)
+		fmt.Println(c.col(cBlue, rule))
+		if title != "" {
+			fmt.Println(c.col(cBold+cAmber, title))
+		}
+		lastSec := ""
+		for i, it := range items {
+			if it.section != "" && it.section != lastSec {
+				if lastSec != "" {
+					fmt.Println()
+				}
+				fmt.Println(c.col(cDim+cBold, "  "+it.section))
+				lastSec = it.section
+			}
+			line := fmt.Sprintf(" [%s] %-32s", strings.ToUpper(it.key), it.label)
+			if it.hint != "" {
+				line += "  " + it.hint
+			}
+			if raw && i == idx {
+				fmt.Println(c.col(cInvert+cAmber, " ▸"+line))
+			} else {
+				fmt.Printf("   %s %-32s", c.col(cBold+cCyan, "["+it.key+"]"), it.label)
+				if it.hint != "" {
+					fmt.Printf("  %s", c.col(cDim, it.hint))
+				}
+				fmt.Println()
+			}
+		}
+		fmt.Println(c.col(cBlue, rule))
+		if raw {
+			fmt.Println(c.col(cDim, " ↑/↓ or j/k Move · Enter Select · Hotkey · q/Esc Back · Ctrl+C Shell"))
+			ev := readRawKey()
+			switch ev.kind {
+			case keyCtrlC, keyEOF:
+				return "ctrlc", idx, true
+			case keyUp:
+				idx = wrapIndex(idx, -1, len(items))
+			case keyDown:
+				idx = wrapIndex(idx, 1, len(items))
+			case keyEsc:
+				return "esc", idx, false
+			case keyEnter:
+				return items[idx].key, idx, false
+			case keyRune:
+				ch := strings.ToLower(string(ev.ch))
+				switch ch {
+				case "k":
+					idx = wrapIndex(idx, -1, len(items))
+				case "j":
+					idx = wrapIndex(idx, 1, len(items))
+				default:
+					for i, it := range items {
+						if strings.ToLower(it.key) == ch {
+							return it.key, i, false
+						}
+					}
+				}
+			}
+			continue
+		}
+		ans, err := c.prompt("Select: ")
+		if err != nil {
+			return "ctrlc", idx, true
+		}
+		ans = strings.ToLower(ans)
+		if ans == "" {
+			continue
+		}
+		for i, it := range items {
+			if strings.ToLower(it.key) == ans {
+				return it.key, i, false
+			}
+		}
+		if ans == "quit" || ans == "exit" {
+			return "q", idx, false
+		}
+	}
+}
+
+func (c *client) runScreen(fn func() error) (interrupted bool) {
+	for {
+		if !c.noTTY {
+			fmt.Print(clrScr)
+		}
+		// Run fn in normal cooked terminal mode so prompts, readSecret, and
+		// external interactive wizards (fr24feed --signup) work properly.
+		err := fn()
+		if err != nil {
+			if errors.Is(err, errInterrupt) {
+				return true
+			}
+			fmt.Println(c.col(cRed, "Error: "+err.Error()))
+		}
+		restore, raw := enterRaw()
+		ev := c.waitKey(raw)
+		restore()
+		switch ev.kind {
+		case keyCtrlC, keyEOF:
+			return true
+		case keyRune:
+			if ev.ch == 'r' || ev.ch == 'R' {
+				continue
+			}
+			return false
+		default:
+			return false
+		}
+	}
+}
+
+func (c *client) withAdmin(fn func() error) error {
+	if err := c.ensureAuth(); err != nil {
+		return err
+	}
+	err := fn()
+	if err != nil && strings.Contains(err.Error(), "HTTP 401") {
+		c.authed = false
+		if err := c.signInInteractive(); err != nil {
+			return err
+		}
+		return fn()
+	}
+	return err
+}
+
+func (c *client) setModeMenu() (bool, error) {
+	st, _ := c.fetchStatus()
+	modes := []struct{ id, desc string }{
+		{"auto", "Patrol enabled modes & satellite passes"},
+		{"adsb", "1090 MHz aircraft (best for FR24 24/7)"},
+		{"acars", "VHF airline text messages"},
+		{"aprs", "VHF ham packet radio"},
+		{"sat_aprs", "ISS / LEO satellite packet"},
+		{"ft8", "HF weak-signal digital"},
+		{"js8", "HF keyboard chat (experimental)"},
+		{"idle", "Pause receiver"},
+	}
+	items := make([]menuItem, 0, len(modes)+1)
+	start := 0
 	for i, m := range modes {
-		fmt.Printf("  %d) %s\n", i+1, m)
+		hint := m.desc
+		if st.Radio.Mode == m.id {
+			hint = c.col(cGreen, "● active") + "  " + m.desc
+			start = i
+		}
+		items = append(items, menuItem{key: strconv.Itoa(i + 1), label: m.id, hint: hint})
 	}
-	ans := c.prompt("Choice (number or id): ")
-	mode := ans
-	if n, err := strconv.Atoi(ans); err == nil && n >= 1 && n <= len(modes) {
-		mode = modes[n-1]
+	items = append(items, menuItem{key: "b", label: "Back"})
+	k, _, intr := c.pickMenu("SWITCH RECEIVER MODE", nil, items, start)
+	if intr {
+		return true, nil
 	}
-	if mode == "" {
-		return nil
+	if k == "b" || k == "esc" {
+		return false, nil
 	}
-	return c.req("POST", "/api/mode", map[string]string{"mode": mode}, nil)
+	n, err := strconv.Atoi(k)
+	if err != nil || n < 1 || n > len(modes) {
+		return false, nil
+	}
+	chosen := modes[n-1].id
+	return false, c.withAdmin(func() error {
+		return c.req("POST", "/api/mode", map[string]string{"mode": chosen}, nil)
+	})
+}
+
+func (c *client) fr24Menu() (bool, error) {
+	idx := 0
+	for {
+		var statusErr error
+		header := func() {
+			if err := c.showFR24(); err != nil {
+				statusErr = err
+				fmt.Println(c.col(cRed, "Status unavailable: "+err.Error()))
+			}
+			fmt.Println()
+		}
+		items := []menuItem{
+			{key: "i", label: "Install / update official fr24feed", hint: "Downloads from repo-feed.flightradar24.com"},
+			{key: "s", label: "Run official signup wizard", hint: "Interactive fr24feed --signup + auto-import"},
+			{key: "e", label: "Enable Flightradar24 sharing"},
+			{key: "d", label: "Disable Flightradar24 sharing"},
+			{key: "a", label: "Switch receiver to ADS-B only", hint: "Recommended for 24/7 feed & MLAT"},
+			{key: "u", label: "Uninstall official fr24feed"},
+			{key: "r", label: "Refresh status"},
+			{key: "b", label: "Back to main menu"},
+		}
+		k, nextIdx, intr := c.pickMenu("FLIGHTRADAR24 ACTIONS", header, items, idx)
+		idx = nextIdx
+		if intr {
+			return true, nil
+		}
+		if k == "b" || k == "esc" || k == "q" {
+			return false, nil
+		}
+		if k == "r" {
+			continue
+		}
+		if statusErr != nil && strings.Contains(statusErr.Error(), "HTTP 401") {
+			if err := c.signInInteractive(); err != nil {
+				if errors.Is(err, errInterrupt) {
+					return true, nil
+				}
+			}
+			continue
+		}
+		intr = c.runScreen(func() error {
+			switch k {
+			case "i":
+				return c.withAdmin(c.fr24Install)
+			case "s":
+				return c.withAdmin(c.fr24Signup)
+			case "e":
+				return c.withAdmin(func() error { return c.fr24Command([]string{"enable"}) })
+			case "d":
+				return c.withAdmin(func() error { return c.fr24Command([]string{"disable"}) })
+			case "a":
+				return c.withAdmin(func() error {
+					if err := c.req("POST", "/api/mode", map[string]string{"mode": "adsb"}, nil); err != nil {
+						return err
+					}
+					fmt.Println(c.col(cGreen, "Switched receiver to ADS-B (1090 MHz)."))
+					return nil
+				})
+			case "u":
+				return c.withAdmin(func() error { return c.fr24Command([]string{"uninstall"}) })
+			}
+			return nil
+		})
+		if intr {
+			return true, nil
+		}
+	}
 }
 
 func (c *client) showWelcome() {
@@ -631,126 +993,186 @@ func (c *client) showWelcome() {
 }
 
 func (c *client) menu() {
-	authWarned := false
+	// Catch SIGINT cleanly when in cooked mode so Ctrl+C always prints the reopen hint.
+	signal.Notify(c.sigCh, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		for sig := range c.sigCh {
+			if sig == os.Interrupt && c.inChild.Load() {
+				continue // let child (fr24feed --signup) handle Ctrl+C and return to menu
+			}
+			_, _ = sttyRun("sane")
+			c.printExitHint()
+			os.Exit(0)
+		}
+	}()
+	defer signal.Stop(c.sigCh)
+
+	items := []menuItem{
+		{section: "MONITOR", key: "1", label: "Active satellite live RX", hint: "SNR, look angles, packets"},
+		{section: "MONITOR", key: "2", label: "System Activity & Usage", hint: "CPU, RAM, disk, procs"},
+		{section: "MONITOR", key: "3", label: "Receiver logs", hint: "Latest 30 log lines"},
+		{section: "HF RADIO & WEATHER", key: "4", label: "Radiofax charts & schedule", hint: "WEFAX archive & 24h plan"},
+		{section: "HF RADIO & WEATHER", key: "5", label: "Text bulletins", hint: "NAVTEX / RTTY / CW"},
+		{section: "HF RADIO & WEATHER", key: "6", label: "Start Radiofax WEFAX capture"},
+		{section: "HF RADIO & WEATHER", key: "7", label: "Start NAVTEX / RTTY / CW listen"},
+		{section: "CONTROL & SHARING", key: "8", label: "Switch receiver mode", hint: "Auto patrol, ADS-B, ACARS, …"},
+		{section: "CONTROL & SHARING", key: "9", label: "Stop active capture / pass"},
+		{section: "CONTROL & SHARING", key: "f", label: "Flightradar24 data sharing", hint: "Official fr24feed setup"},
+		{section: "SESSION", key: "l", label: "Sign in (admin)"},
+		{section: "SESSION", key: "r", label: "Refresh dashboard"},
+		{section: "SESSION", key: "q", label: "Quit to root shell", hint: "Type 'linsder' or 'l' to return"},
+	}
+
+	idx := 0
 	for {
-		if !c.noTTY {
-			fmt.Print(clrScr)
-		}
-		if c.welcome {
-			c.showWelcome()
-		}
-		if err := c.showStatus(); err != nil {
-			if strings.Contains(err.Error(), "HTTP 401") && !authWarned {
-				authWarned = true
-				fmt.Println(c.col(cAmber, "This station is password-locked."))
-				pw := c.prompt("Admin password (Enter to skip to menu): ")
-				if pw != "" {
-					var out map[string]any
-					if lerr := c.req("POST", "/api/login", map[string]string{"password": pw}, &out); lerr != nil {
-						fmt.Println(c.col(cRed, "Sign-in failed: "+lerr.Error()))
-					} else {
-						authWarned = false
-						continue
-					}
+		header := func() {
+			if c.welcome {
+				c.showWelcome()
+			}
+			st, err := c.fetchStatus()
+			if err != nil {
+				if strings.Contains(err.Error(), "HTTP 401") {
+					fmt.Println(c.col(cAmber, "This station is password-locked. Press [l] to sign in."))
+				} else {
+					fmt.Println(c.col(cRed, "Status unavailable: "+err.Error()))
 				}
-			} else {
-				fmt.Println(c.col(cRed, "Status unavailable: "+err.Error()))
+				return
 			}
+			var fr fr24Status
+			var frPtr *fr24Status
+			if c.req("GET", "/api/fr24", nil, &fr) == nil {
+				frPtr = &fr
+			}
+			c.renderStatusHeader(st, frPtr)
 		}
-		fmt.Println(c.col(cBold+cBlue, "\n────────────────────────────────────────────────────────────"))
-		fmt.Println("  1) Active satellite live RX & signal quality")
-		fmt.Println("  2) System Activity & Usage Monitor (CPU/RAM/Disk)")
-		fmt.Println("  3) Radiofax charts & 24h HF broadcast schedule")
-		fmt.Println("  4) Text bulletins (NAVTEX / RTTY / CW)")
-		fmt.Println("  5) Start manual Radiofax WEFAX capture")
-		fmt.Println("  6) Start manual NAVTEX/RTTY/CW listen")
-		fmt.Println("  7) Switch receiver mode")
-		fmt.Println("  8) Stop active capture / pass")
-		fmt.Println("  9) View receiver logs")
-		fmt.Println("  f) Flightradar24 data sharing")
-		fmt.Println("  l) Sign in (admin)")
-		fmt.Println("  q) Quit")
-		fmt.Println(c.col(cBold+cBlue, "────────────────────────────────────────────────────────────"))
-		ch := strings.ToLower(c.prompt("Select: "))
-		fmt.Println()
-		var err error
-		switch ch {
-		case "1":
-			err = c.showActiveSat()
-		case "2":
-			err = c.showActivity()
-		case "3":
-			err = c.showRadiofax()
-		case "4":
-			err = c.showBulletins()
-		case "5":
-			st := c.prompt("Station ID [dwd-pinneberg]: ")
-			if st == "" {
-				st = "dwd-pinneberg"
-			}
-			fStr := c.prompt("Frequency MHz (blank=auto): ")
-			f, _ := strconv.ParseFloat(fStr, 64)
-			err = c.req("POST", "/api/radiofax/capture", map[string]any{
-				"station_id": st, "freq_mhz": f, "ioc": 576, "lpm": 120, "minutes": 15, "save_wav": true,
-			}, nil)
-			if err == nil {
-				fmt.Println(c.col(cGreen, "Radiofax capture started."))
-			}
-		case "6":
-			m := c.prompt("Mode (navtex/rtty/cw) [navtex]: ")
-			if m == "" {
-				m = "navtex"
-			}
-			fStr := c.prompt("Frequency MHz [0.518]: ")
-			f, _ := strconv.ParseFloat(fStr, 64)
-			if f <= 0 {
-				f = 0.518
-			}
-			err = c.req("POST", "/api/bulletins/listen", map[string]any{"mode": m, "freq_mhz": f, "minutes": 10}, nil)
-			if err == nil {
-				fmt.Println(c.col(cGreen, "Bulletin listener started."))
-			}
-		case "7":
-			err = c.setModeMenu()
-		case "8":
-			_ = c.req("POST", "/api/passes/active/stop", map[string]any{}, nil)
-			_ = c.req("POST", "/api/radiofax/stop", map[string]any{}, nil)
-			_ = c.req("POST", "/api/bulletins/stop", map[string]any{}, nil)
-			fmt.Println(c.col(cGreen, "Stop signal sent."))
-		case "9":
-			err = c.showLogs()
-		case "f":
-			err = c.showFR24()
-			if err == nil {
-				fmt.Println("\n  Actions: [i] Install  [s] Official signup  [e] Enable  [d] Disable  [Enter] Back")
-				act := strings.ToLower(c.prompt("  Action: "))
-				switch act {
-				case "i":
-					err = c.fr24Install()
-				case "s":
-					err = c.fr24Signup()
-				case "e":
-					err = c.fr24Command([]string{"enable"})
-				case "d":
-					err = c.fr24Command([]string{"disable"})
-				}
-			}
-		case "l":
-			pw := c.prompt("Admin password: ")
-			var out map[string]any
-			err = c.req("POST", "/api/login", map[string]string{"password": pw}, &out)
-			if err == nil {
-				fmt.Println(c.col(cGreen, "Signed in."))
-			}
-		case "q", "quit", "exit":
+
+		k, nextIdx, intr := c.pickMenu("", header, items, idx)
+		idx = nextIdx
+		if intr || k == "q" || k == "esc" {
+			c.printExitHint()
 			return
-		default:
+		}
+		if k == "r" {
 			continue
 		}
-		if err != nil {
-			fmt.Println(c.col(cRed, "Error: "+err.Error()))
+		switch k {
+		case "1":
+			if c.runScreen(c.showActiveSat) {
+				c.printExitHint()
+				return
+			}
+		case "2":
+			if c.runScreen(c.showActivity) {
+				c.printExitHint()
+				return
+			}
+		case "3":
+			if c.runScreen(func() error { return c.withAdmin(c.showLogs) }) {
+				c.printExitHint()
+				return
+			}
+		case "4":
+			if c.runScreen(c.showRadiofax) {
+				c.printExitHint()
+				return
+			}
+		case "5":
+			if c.runScreen(c.showBulletins) {
+				c.printExitHint()
+				return
+			}
+		case "6":
+			if c.runScreen(func() error {
+				return c.withAdmin(func() error {
+					st, err := c.prompt("Station ID [dwd-pinneberg]: ")
+					if err != nil {
+						return err
+					}
+					if st == "" {
+						st = "dwd-pinneberg"
+					}
+					fStr, err := c.prompt("Frequency MHz (blank=auto): ")
+					if err != nil {
+						return err
+					}
+					f, _ := strconv.ParseFloat(fStr, 64)
+					if err := c.req("POST", "/api/radiofax/capture", map[string]any{
+						"station_id": st, "freq_mhz": f, "ioc": 576, "lpm": 120, "minutes": 15, "save_wav": true,
+					}, nil); err != nil {
+						return err
+					}
+					fmt.Println(c.col(cGreen, "Radiofax capture started."))
+					return nil
+				})
+			}) {
+				c.printExitHint()
+				return
+			}
+		case "7":
+			if c.runScreen(func() error {
+				return c.withAdmin(func() error {
+					m, err := c.prompt("Mode (navtex/rtty/cw) [navtex]: ")
+					if err != nil {
+						return err
+					}
+					if m == "" {
+						m = "navtex"
+					}
+					fStr, err := c.prompt("Frequency MHz [0.518]: ")
+					if err != nil {
+						return err
+					}
+					f, _ := strconv.ParseFloat(fStr, 64)
+					if f <= 0 {
+						f = 0.518
+					}
+					if err := c.req("POST", "/api/bulletins/listen", map[string]any{"mode": m, "freq_mhz": f, "minutes": 10}, nil); err != nil {
+						return err
+					}
+					fmt.Println(c.col(cGreen, "Bulletin listener started."))
+					return nil
+				})
+			}) {
+				c.printExitHint()
+				return
+			}
+		case "8":
+			intrMode, err := c.setModeMenu()
+			if intrMode {
+				c.printExitHint()
+				return
+			}
+			if err != nil {
+				if c.runScreen(func() error { return err }) {
+					c.printExitHint()
+					return
+				}
+			}
+		case "9":
+			if c.runScreen(func() error {
+				return c.withAdmin(func() error {
+					_ = c.req("POST", "/api/passes/active/stop", map[string]any{}, nil)
+					_ = c.req("POST", "/api/radiofax/stop", map[string]any{}, nil)
+					_ = c.req("POST", "/api/bulletins/stop", map[string]any{}, nil)
+					fmt.Println(c.col(cGreen, "Stop signal sent."))
+					return nil
+				})
+			}) {
+				c.printExitHint()
+				return
+			}
+		case "f":
+			intrFR, _ := c.fr24Menu()
+			if intrFR {
+				c.printExitHint()
+				return
+			}
+		case "l":
+			if c.runScreen(c.signInInteractive) {
+				c.printExitHint()
+				return
+			}
 		}
-		c.waitKey()
 	}
 }
 
@@ -768,6 +1190,7 @@ func main() {
 		in:      bufio.NewReader(os.Stdin),
 		noTTY:   *noColor,
 		welcome: *welcome,
+		sigCh:   make(chan os.Signal, 1),
 	}
 	if *pass != "" {
 		var r struct {
@@ -777,6 +1200,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "login failed:", err)
 			os.Exit(1)
 		}
+		c.authed = true
 	}
 	args := flag.Args()
 	if len(args) == 0 {
@@ -801,7 +1225,7 @@ func main() {
 		err = c.fr24Command(args[1:])
 	case "mode":
 		if len(args) < 2 {
-			err = fmt.Errorf("usage: linsder-cli mode <auto|adsb|acars|aprs|sat_aprs|ft8|js8|idle>")
+			err = fmt.Errorf("usage: linsder mode <auto|adsb|acars|aprs|sat_aprs|ft8|js8|idle>")
 		} else {
 			err = c.req("POST", "/api/mode", map[string]string{"mode": args[1]}, nil)
 		}

@@ -65,6 +65,7 @@ echo "==> Building linsderd $VERSION for $ARCH"
 		-buildvcs=false -trimpath \
 		-ldflags "-s -w" \
 		-o "$STAGE/usr/local/bin/linsder-cli" ./cmd/linsder-cli
+	ln -sf linsder-cli "$STAGE/usr/local/bin/linsder"
 )
 
 # Pre-seed satellite TLEs for offline first boot (non-fatal if CelesTrak is busy)
