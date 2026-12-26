@@ -34,3 +34,16 @@ func TestDisabledDoesNoRefresh(t *testing.T) {
 		t.Fatal("expected error when disabled")
 	}
 }
+
+func TestTargetLabelSWLFallback(t *testing.T) {
+	c := config.DefaultConfig()
+	c.Station.Callsign = "SWL-X140"
+	c.Station.Grid = "KN30is"
+	if got := targetLabel(c); got != "KN30" {
+		t.Fatalf("expected KN30 fallback for SWL callsign, got %q", got)
+	}
+	c.Prop.Callsign = "G4ABC"
+	if got := targetLabel(c); got != "G4ABC" {
+		t.Fatalf("expected explicit Prop.Callsign override, got %q", got)
+	}
+}

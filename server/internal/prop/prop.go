@@ -99,7 +99,7 @@ func targetLabel(c config.Config) string {
 	if cs := strings.ToUpper(strings.TrimSpace(c.Prop.Callsign)); cs != "" {
 		return cs
 	}
-	if cs := strings.ToUpper(strings.TrimSpace(c.Station.Callsign)); cs != "" {
+	if cs := strings.ToUpper(strings.TrimSpace(c.Station.Callsign)); cs != "" && !strings.HasPrefix(cs, "SWL") {
 		return cs
 	}
 	if g := strings.ToUpper(strings.TrimSpace(c.Station.Grid)); len(g) >= 4 {
@@ -144,7 +144,7 @@ func (s *Service) Refresh() error {
 	client := &http.Client{Timeout: 12 * time.Second}
 
 	if hasSource(c.Prop.Sources, "wsprnet") {
-		sp, err := fetchWSPRLive(client, "https://api.wspr.live/", target)
+		sp, err := fetchWSPRLive(client, "https://db1.wspr.live/", target)
 		if err != nil {
 			errs["wsprnet"] = err.Error()
 		} else {
