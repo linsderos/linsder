@@ -14,10 +14,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/linsderos/linsder/server/internal/bulletins"
 	"github.com/linsderos/linsder/server/internal/clock"
 	"github.com/linsderos/linsder/server/internal/config"
 	"github.com/linsderos/linsder/server/internal/decoders"
+	"github.com/linsderos/linsder/server/internal/grib"
+	"github.com/linsderos/linsder/server/internal/prop"
 	"github.com/linsderos/linsder/server/internal/radio"
+	"github.com/linsderos/linsder/server/internal/radiofax"
 	"github.com/linsderos/linsder/server/internal/sats"
 	"github.com/linsderos/linsder/server/internal/spacewx"
 	"github.com/linsderos/linsder/server/internal/store"
@@ -25,9 +29,10 @@ import (
 
 // Run feeds the store with believable synthetic traffic so the UI can be
 // developed and checked without a radio. It never runs on the real device.
-func Run(ctx context.Context, cfg *config.Manager, st *store.Store, orch *radio.Orchestrator, sc *sats.Service, clk *clock.Service, wx *spacewx.Service, dataDir string) {
+func Run(ctx context.Context, cfg *config.Manager, st *store.Store, orch *radio.Orchestrator, sc *sats.Service, clk *clock.Service, wx *spacewx.Service, fax *radiofax.Service, bul *bulletins.Service, gb *grib.Service, pr *prop.Service, dataDir string) {
 	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
 	go makeDemoPasses(st, dataDir) // drawing the pictures takes half a minute on a slow computer
+	go makeDemoHFData(fax, bul, gb, pr, dataDir)
 	sc.SetDemo(elements, map[string]sats.Heard{
 		"RS-44_[V/u]": {Heard: 236, LastHours: 1}, "SO-50_[FM]": {Heard: 110, LastHours: 1}, "ISS_[UHF_Digi]": {Heard: 19, LastHours: 3},
 		"SO-131_[V/u_FM]": {Heard: 73, LastHours: 1}, "SONATE-2_[VHF_Digi]": {Heard: 21, LastHours: 5}, "AO-91_[FM]": {Heard: 2, Missed: 14, LastHours: 41},
@@ -35,6 +40,7 @@ func Run(ctx context.Context, cfg *config.Manager, st *store.Store, orch *radio.
 	})
 	wx.Set(demoWeather())
 	go clockLoop(ctx, orch, clk)
+	go satRXLoop(ctx, orch, sc)
 
 	go spectrumLoop(ctx, orch, st, rng)
 	go aircraftLoop(ctx, cfg, st, rng)
@@ -135,7 +141,7 @@ func spectrumLoop(ctx context.Context, orch *radio.Orchestrator, st *store.Store
 		}
 		s := orch.Status()
 		switch s.Mode {
-		case "ft8", "js8", "aprs", "sat_aprs":
+		case "ft8", "js8", "aprs", "sat_aprs", "radiofax", "navtex", "rtty", "cw", "hf_packet":
 		default:
 			continue
 		}
@@ -378,5 +384,159 @@ func writeCloudPNG(path string, w, h int, seed int64) {
 	if f, err := os.Create(path); err == nil {
 		_ = png.Encode(f, img)
 		_ = f.Close()
+	}
+}
+
+func satRXLoop(ctx context.Context, orch *radio.Orchestrator, sc *sats.Service) {
+	t := time.NewTicker(1 * time.Second)
+	defer t.Stop()
+	var hist []sats.SNRPoint
+	var started time.Time
+	var bytes int64
+	var frames int
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		m := orch.Status().Mode
+		if m != "meteor" && m != "sat_aprs" {
+			if !started.IsZero() {
+				started, hist, bytes, frames = time.Time{}, nil, 0, 0
+				sc.ClearActiveRX()
+			}
+			continue
+		}
+		if started.IsZero() {
+			started = time.Now().UTC()
+		}
+		sec := time.Since(started).Seconds()
+		snr := math.Round((5.5+4.2*math.Sin(sec/18))*10) / 10
+		if snr < 0.8 {
+			snr = 0.8
+		}
+		hist = append(hist, sats.SNRPoint{T: time.Now().Unix(), SNR: snr})
+		if len(hist) > 90 {
+			hist = hist[len(hist)-90:]
+		}
+		end := started.Add(11 * time.Minute)
+		satName, norad, freq, method := "METEOR-M2 4", 59051, 137.900, "offline"
+		recent := []string{time.Now().UTC().Format("15:04:05 ") + fmt.Sprintf("LRPT carrier +%.1f dB above noise (demo)", snr)}
+		msg := fmt.Sprintf("Receiving strong signal (+%.1f dB)", snr)
+		qual := "strong"
+		if snr < 5.0 {
+			qual = "fair"
+			msg = fmt.Sprintf("Signal present (+%.1f dB) — recording", snr)
+		}
+		bytes += 2048000
+		if m == "sat_aprs" {
+			satName, norad, freq, method = "ISS (ZARYA)", 25544, 145.825, "packet"
+			if int(sec)%6 == 0 {
+				frames++
+			}
+			msg = fmt.Sprintf("%d packet(s) decoded (demo)", frames)
+			recent = []string{time.Now().UTC().Format("15:04:05 ") + "RS0ISS>CQ,ARISS: Hello from LEO (demo)"}
+		} else {
+			frames = int(sec * 12)
+		}
+		sc.SetActiveRX(sats.LiveRX{
+			Active: true, PassID: "demo-active", Satellite: satName, NORAD: norad,
+			Mode: m, Method: method, FreqMHz: freq, StartedAt: &started, EndsAt: &end,
+			Receiving: snr >= 1.5, Quality: qual, Message: msg,
+			SignalDB: snr, NoiseDB: -89, Level: 0.24, ClippedPct: 0.1,
+			BytesRecorded: bytes, FramesDecoded: frames,
+			LastFrame: recent[0], Recent: recent, History: append([]sats.SNRPoint(nil), hist...),
+			AzDeg: math.Mod(210+sec*0.4, 360), ElDeg: math.Max(12, 58*math.Sin(math.Min(math.Pi, sec/240))),
+			RangeKm: 980, DopplerHz: math.Round(2900 - sec*15),
+		})
+	}
+}
+
+func makeDemoHFData(fax *radiofax.Service, bul *bulletins.Service, gb *grib.Service, pr *prop.Service, dataDir string) {
+	if fax != nil && len(fax.List()) == 0 {
+		id := "demo-wefax-surface"
+		dir := filepath.Join(dataDir, "radiofax", id)
+		_ = os.MkdirAll(dir, 0o755)
+		const w, h, rate, lpm = 1809, 640, 6000, 120
+		spl := rate * 60 / lpm
+		raw := make([]byte, spl*h)
+		img := image.NewGray(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				latGrid := y%80 == 0
+				lonGrid := x%180 == 0
+				isobar := math.Abs(math.Sin(float64(x)/165.0+math.Cos(float64(y)/140.0)*1.3)) < 0.035
+				front := math.Abs(float64(y)-(240+120*math.Sin(float64(x)/300.0))) < 3.5
+				margin := x < 24 || x > w-24 || y < 12 || y > h-12
+				val := uint8(245)
+				if latGrid || lonGrid {
+					val = 195
+				}
+				if isobar {
+					val = 65
+				}
+				if front {
+					val = 15
+				}
+				if margin {
+					val = 30
+				}
+				img.SetGray(x, y, color.Gray{Y: val})
+			}
+			for sx := 0; sx < spl; sx++ {
+				srcX := sx * w / spl
+				raw[y*spl+sx] = img.GrayAt(srcX, y).Y
+			}
+		}
+		_ = os.WriteFile(filepath.Join(dir, "raw.u8"), raw, 0o644)
+		pngPath := filepath.Join(dir, "chart.png")
+		if f, err := os.Create(pngPath); err == nil {
+			_ = png.Encode(f, img)
+			_ = f.Close()
+		}
+		_ = sats.MakeThumb(pngPath, filepath.Join(dir, "thumb.jpg"), 480)
+		fin := time.Now().UTC().Add(-25 * time.Minute)
+		fax.AddDemo(radiofax.Chart{
+			ID: id, StationID: "dwd-pinneberg", Station: "DWD Pinneberg", Label: "Surface analysis (demo)",
+			FreqMHz: 7.880, StartedAt: fin.Add(-12 * time.Minute), FinishedAt: &fin,
+			Status: "decoded", Width: w, Height: h, RawRate: rate, SNRDB: 18.4, SizeBytes: int64(len(raw)),
+			Params:   radiofax.RenderParams{IOC: 576, LPM: 120, SlantPPM: 0, ShiftPct: 0, Contrast: 1.0},
+			ImageURL: "/media/radiofax/" + id + "/chart.png", ThumbURL: "/media/radiofax/" + id + "/thumb.jpg",
+			HasRaw: true, Notes: "Demo chart: synthetic surface analysis for testing slant & centering.",
+			FreqReason: "day, 40m good",
+		})
+	}
+	if bul != nil && len(bul.List("all", "", 10)) == 0 {
+		bul.Add(bulletins.Bulletin{
+			Mode: "navtex", FreqMHz: 0.518, Header: "IB42", Label: "NAVTEX Intl (demo)",
+			Text: "GALE WARNING NORTH SEA. SW 8 TO 9 VEERING W 7. SEAS ROUGH TO VERY ROUGH. DEMO MESSAGE.",
+		})
+		bul.Add(bulletins.Bulletin{
+			Mode: "rtty", FreqMHz: 7.646, Label: "DWD RTTY (demo)",
+			Text: "SEAWX BALTIC: WIND SW 5-6, OCCASIONALLY 7. SHOWERS. VISIBILITY MODERATE. DEMO.",
+		})
+		bul.Add(bulletins.Bulletin{
+			Mode: "cw", FreqMHz: 7.030, WPM: 18, Label: "CW beacon (demo)",
+			Text: "CQ DE DEMO WX QSL IO91 K",
+		})
+	}
+	if gb != nil {
+		if list, _ := gb.List(); len(list) == 0 {
+			_, _ = gb.Save("demo-winlink-forecast.txt", "demo", []byte("DEMO WINLINK TEXT FORECAST\nAREA: NORTH ATLANTIC\nPRESSURE 1018 HPA STEADY\nWIND SW 15-20 KT\n"))
+		}
+	}
+	if pr != nil {
+		now := time.Now().UTC()
+		snr1, snr2, snr3 := -14.0, -7.0, 18.0
+		pr.Set(prop.Data{
+			Updated: &now, Enabled: true, UploadEnabled: false, Target: "IO91",
+			UploadNote: "Demo data. Read-only by default.",
+			Spots: []prop.Spot{
+				{Source: "wsprnet", Time: now.Add(-3 * time.Minute), Band: "20m", FreqMHz: 14.0971, Mode: "WSPR", Sender: "G4ABC", Receiver: "DL1XYZ", SNR: &snr1, Grid: "IO91"},
+				{Source: "pskreporter", Time: now.Add(-5 * time.Minute), Band: "40m", FreqMHz: 7.0745, Mode: "FT8", Sender: "F4QRP", Receiver: "M0ABC", SNR: &snr2, Grid: "JN18"},
+				{Source: "rbn", Time: now.Add(-1 * time.Minute), Band: "20m", FreqMHz: 14.0251, Mode: "CW", Sender: "EA8ZZ", Receiver: "W3LPL", SNR: &snr3},
+			},
+		})
 	}
 }

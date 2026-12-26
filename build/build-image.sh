@@ -104,7 +104,7 @@ check_tree() {
 
 	ovl="$(mktemp -d)"
 	tar -xzf "$t/linsder.apkovl.tar.gz" -C "$ovl"
-	for b in linsderd decode_ft8 js8decode readsb acarsdec rtl_fm rtl_sdr rtl_biast cloudflared; do
+	for b in linsderd linsder-cli decode_ft8 js8decode wefaxdecode navtexdecode rttydecode cwdecode readsb acarsdec rtl_fm rtl_sdr rtl_biast cloudflared; do
 		[ -x "$ovl/usr/local/bin/$b" ] || fail "$b missing"
 	done
 	if [ ! -x "$ovl/usr/local/bin/satdump" ]; then

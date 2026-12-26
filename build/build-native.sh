@@ -105,6 +105,17 @@ else
 	echo "==> WARNING: js8decode build failed; JS8 mode will be marked unavailable"
 fi
 
+# 3b. hfdecoders (in-repo zero-dependency C11 WEFAX / NAVTEX / RTTY / CW decoders)
+echo "==> Building hfdecoders (C11, -lm only)"
+rm -rf /tmp/b-hfdec
+cmake -S "$WORK/tools/hfdecoders" -B /tmp/b-hfdec -G Ninja \
+	-DCMAKE_BUILD_TYPE=Release \
+	-DCMAKE_INSTALL_PREFIX=/usr/local \
+	-DHF_BUILD_TESTS=ON
+cmake --build /tmp/b-hfdec -j"$JOBS"
+/tmp/b-hfdec/hf_selftest
+DESTDIR="$STAGE" cmake --install /tmp/b-hfdec
+
 # 4. libacars + acarsdec (without -march=native, which would tie the program to the build machine)
 clone_or_reuse libacars https://github.com/szpajder/libacars.git "$LIBACARS_TAG"
 rm -rf /tmp/b-libacars

@@ -513,6 +513,37 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 			Capture         []int `json:"capture_satellites"`
 		} `json:"feeds"`
 		Power *powerPatch `json:"power"`
+		Radiofax *struct {
+			AutoCapture      *bool    `json:"auto_capture"`
+			DisabledStations []string `json:"disabled_stations"`
+			DefaultIOC       *int     `json:"default_ioc"`
+			DefaultLPM       *int     `json:"default_lpm"`
+			SaveWAV          *bool    `json:"save_wav"`
+			MaxStorageMB     *int     `json:"max_storage_mb"`
+			YieldToSats      *bool    `json:"yield_to_sats"`
+			ClockCheck       *bool    `json:"clock_check"`
+		} `json:"radiofax"`
+		Bulletins *struct {
+			AutoCapture     *bool    `json:"auto_capture"`
+			NAVTEXEnabled   *bool    `json:"navtex_enabled"`
+			NAVTEXFreqKHz   *float64 `json:"navtex_freq_khz"`
+			RTTYEnabled     *bool    `json:"rtty_enabled"`
+			CWEnabled       *bool    `json:"cw_enabled"`
+			HFPacketEnabled *bool    `json:"hf_packet_enabled"`
+			MaxCount        *int     `json:"max_count"`
+		} `json:"bulletins"`
+		Grib *struct {
+			AutoFetchGFS *bool `json:"auto_fetch_gfs"`
+			FetchHours   *int  `json:"fetch_hours"`
+			MaxStorageMB *int  `json:"max_storage_mb"`
+		} `json:"grib"`
+		Prop *struct {
+			Enabled       *bool    `json:"enabled"`
+			Sources       []string `json:"sources"`
+			Callsign      *string  `json:"callsign"`
+			PollMin       *int     `json:"poll_min"`
+			UploadEnabled *bool    `json:"upload_enabled"`
+		} `json:"prop"`
 	}
 	if err := decodeJSON(r, &patch); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
@@ -638,6 +669,46 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 	if patch.Power != nil {
 		if _, err := patch.Power.apply(s.cfg.Get().Power); err != nil {
 			bad(err.Error())
+			return
+		}
+	}
+	if rf := patch.Radiofax; rf != nil {
+		if rf.DefaultIOC != nil && *rf.DefaultIOC != 288 && *rf.DefaultIOC != 576 {
+			bad("radiofax IOC must be 288 or 576")
+			return
+		}
+		if rf.DefaultLPM != nil && *rf.DefaultLPM != 60 && *rf.DefaultLPM != 90 && *rf.DefaultLPM != 120 && *rf.DefaultLPM != 240 {
+			bad("radiofax LPM must be 60, 90, 120, or 240")
+			return
+		}
+		if rf.MaxStorageMB != nil && (*rf.MaxStorageMB < 50 || *rf.MaxStorageMB > 20000) {
+			bad("radiofax storage limit must be 50 to 20000 MB")
+			return
+		}
+	}
+	if b := patch.Bulletins; b != nil {
+		if b.NAVTEXFreqKHz != nil && (*b.NAVTEXFreqKHz < 50 || *b.NAVTEXFreqKHz > 30000) {
+			bad("NAVTEX frequency must be 50 to 30000 kHz")
+			return
+		}
+		if b.MaxCount != nil && (*b.MaxCount < 50 || *b.MaxCount > 10000) {
+			bad("bulletin retention must be 50 to 10000")
+			return
+		}
+	}
+	if g := patch.Grib; g != nil {
+		if g.FetchHours != nil && (*g.FetchHours < 3 || *g.FetchHours > 168) {
+			bad("GRIB fetch interval must be 3 to 168 hours")
+			return
+		}
+		if g.MaxStorageMB != nil && (*g.MaxStorageMB < 20 || *g.MaxStorageMB > 20000) {
+			bad("GRIB storage limit must be 20 to 20000 MB")
+			return
+		}
+	}
+	if p := patch.Prop; p != nil {
+		if p.PollMin != nil && (*p.PollMin < 5 || *p.PollMin > 1440) {
+			bad("propagation poll interval must be 5 to 1440 minutes")
 			return
 		}
 	}
@@ -771,6 +842,43 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 			}
 			if f.Capture != nil {
 				c.Feeds.Capture = f.Capture
+			}
+		}
+		if rf := patch.Radiofax; rf != nil {
+			set(&c.Radiofax.AutoCapture, rf.AutoCapture)
+			set(&c.Radiofax.DefaultIOC, rf.DefaultIOC)
+			set(&c.Radiofax.DefaultLPM, rf.DefaultLPM)
+			set(&c.Radiofax.SaveWAV, rf.SaveWAV)
+			set(&c.Radiofax.MaxStorageMB, rf.MaxStorageMB)
+			set(&c.Radiofax.YieldToSats, rf.YieldToSats)
+			set(&c.Radiofax.ClockCheck, rf.ClockCheck)
+			if rf.DisabledStations != nil {
+				c.Radiofax.DisabledStations = append([]string{}, rf.DisabledStations...)
+			}
+		}
+		if b := patch.Bulletins; b != nil {
+			set(&c.Bulletins.AutoCapture, b.AutoCapture)
+			set(&c.Bulletins.NAVTEXEnabled, b.NAVTEXEnabled)
+			set(&c.Bulletins.NAVTEXFreqKHz, b.NAVTEXFreqKHz)
+			set(&c.Bulletins.RTTYEnabled, b.RTTYEnabled)
+			set(&c.Bulletins.CWEnabled, b.CWEnabled)
+			set(&c.Bulletins.HFPacketEnabled, b.HFPacketEnabled)
+			set(&c.Bulletins.MaxCount, b.MaxCount)
+		}
+		if g := patch.Grib; g != nil {
+			set(&c.Grib.AutoFetchGFS, g.AutoFetchGFS)
+			set(&c.Grib.FetchHours, g.FetchHours)
+			set(&c.Grib.MaxStorageMB, g.MaxStorageMB)
+		}
+		if p := patch.Prop; p != nil {
+			set(&c.Prop.Enabled, p.Enabled)
+			set(&c.Prop.PollMin, p.PollMin)
+			set(&c.Prop.UploadEnabled, p.UploadEnabled)
+			if p.Callsign != nil {
+				c.Prop.Callsign = strings.ToUpper(strings.TrimSpace(*p.Callsign))
+			}
+			if p.Sources != nil {
+				c.Prop.Sources = append([]string{}, p.Sources...)
 			}
 		}
 	})

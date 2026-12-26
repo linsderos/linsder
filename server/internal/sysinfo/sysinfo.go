@@ -13,23 +13,42 @@ import (
 )
 
 type Status struct {
-	Hostname     string  `json:"hostname"`
-	CPUModel     string  `json:"cpu_model"`
-	CPUPercent   float64 `json:"cpu_percent"`
-	TempC        float64 `json:"temp_c"`
-	MemUsedMB    uint64  `json:"mem_used_mb"`
-	MemTotalMB   uint64  `json:"mem_total_mb"`
-	DiskUsedPct  float64 `json:"disk_used_pct"`
-	DiskFreeMB   uint64  `json:"disk_free_mb"`
-	UptimeSec    uint64  `json:"uptime_sec"`
-	LocalIP      string  `json:"local_ip"`
-	WifiSSID     string  `json:"wifi_ssid"`
-	WifiSignalDB int     `json:"wifi_signal_dbm"`
-	RTLSDRFound  bool    `json:"rtlsdr_found"`
-	RTLSDRModel  string  `json:"rtlsdr_model"`
-	UTCTime      string  `json:"utc_time"`
-	DemoMode     bool    `json:"demo_mode"`
-	DataPersistent bool  `json:"data_persistent"`
+	Hostname       string  `json:"hostname"`
+	CPUModel       string  `json:"cpu_model"`
+	CPUCores       int     `json:"cpu_cores"`
+	CPUPercent     float64 `json:"cpu_percent"`
+	CPUFreqMHz     float64 `json:"cpu_freq_mhz"`
+	Load1          float64 `json:"load_1"`
+	Load5          float64 `json:"load_5"`
+	Load15         float64 `json:"load_15"`
+	TempC          float64 `json:"temp_c"`
+	MemUsedMB      uint64  `json:"mem_used_mb"`
+	MemAvailMB     uint64  `json:"mem_avail_mb"`
+	MemCachedMB    uint64  `json:"mem_cached_mb"`
+	MemTotalMB     uint64  `json:"mem_total_mb"`
+	SwapUsedMB     uint64  `json:"swap_used_mb"`
+	SwapTotalMB    uint64  `json:"swap_total_mb"`
+	DiskUsedPct    float64 `json:"disk_used_pct"`
+	DiskTotalMB    uint64  `json:"disk_total_mb"`
+	DiskUsedMB     uint64  `json:"disk_used_mb"`
+	DiskFreeMB     uint64  `json:"disk_free_mb"`
+	GoHeapMB       float64 `json:"go_heap_mb"`
+	GoGoroutines   int     `json:"go_goroutines"`
+	NetRxKBps      float64 `json:"net_rx_kbps"`
+	NetTxKBps      float64 `json:"net_tx_kbps"`
+	NetRxTotalMB   float64 `json:"net_rx_total_mb"`
+	NetTxTotalMB   float64 `json:"net_tx_total_mb"`
+	DiskReadKBps   float64 `json:"disk_read_kbps"`
+	DiskWriteKBps  float64 `json:"disk_write_kbps"`
+	UptimeSec      uint64  `json:"uptime_sec"`
+	LocalIP        string  `json:"local_ip"`
+	WifiSSID       string  `json:"wifi_ssid"`
+	WifiSignalDB   int     `json:"wifi_signal_dbm"`
+	RTLSDRFound    bool    `json:"rtlsdr_found"`
+	RTLSDRModel    string  `json:"rtlsdr_model"`
+	UTCTime        string  `json:"utc_time"`
+	DemoMode       bool    `json:"demo_mode"`
+	DataPersistent bool    `json:"data_persistent"`
 }
 
 var (
@@ -44,40 +63,37 @@ func Collect(dataDir string, demo bool) Status {
 		host = "linsder"
 	}
 	st := Status{
-		Hostname:    host,
-		CPUModel:    readCPUModel(),
-		CPUPercent:  readCPUPercent(),
-		TempC:       readThermalC(),
-		UptimeSec:   readUptimeSec(),
-		LocalIP:     detectLocalIP(),
-		UTCTime:     time.Now().UTC().Format("15:04:05 UTC"),
-		DemoMode:    demo,
+		Hostname:     host,
+		CPUModel:     readCPUModel(),
+		CPUCores:     runtime.NumCPU(),
+		CPUPercent:   readCPUPercent(),
+		CPUFreqMHz:   readCPUFreqMHz(),
+		TempC:        readThermalC(),
+		UptimeSec:    readUptimeSec(),
+		LocalIP:      detectLocalIP(),
+		UTCTime:      time.Now().UTC().Format("15:04:05 UTC"),
+		DemoMode:     demo,
+		GoGoroutines: runtime.NumGoroutine(),
 	}
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	st.GoHeapMB = float64(ms.HeapAlloc) / (1024 * 1024)
+	st.Load1, st.Load5, st.Load15 = readLoadAvg()
 
 	st.DataPersistent = isPersistent(dataDir)
-	st.MemUsedMB, st.MemTotalMB = readMemoryMB()
-	st.DiskUsedPct, st.DiskFreeMB = readDiskUsage(dataDir)
+	mem := readMemory()
+	st.MemUsedMB, st.MemTotalMB, st.MemAvailMB, st.MemCachedMB, st.SwapUsedMB, st.SwapTotalMB =
+		mem.UsedMB, mem.TotalMB, mem.AvailMB, mem.CachedMB, mem.SwapUsedMB, mem.SwapTotalMB
+	st.DiskUsedPct, st.DiskTotalMB, st.DiskUsedMB, st.DiskFreeMB = readDiskStats(dataDir)
+	st.NetRxKBps, st.NetTxKBps, st.NetRxTotalMB, st.NetTxTotalMB = readNetStats()
+	st.DiskReadKBps, st.DiskWriteKBps = readDiskIO()
 	st.WifiSSID, st.WifiSignalDB = readWifiLink()
 	st.RTLSDRFound, st.RTLSDRModel = detectRTLSDR(demo)
 
 	if demo {
-		if st.CPUPercent == 0 {
-			st.CPUPercent = 24.5
-		}
-		if st.TempC == 0 {
-			st.TempC = 51.0
-		}
-		if st.MemTotalMB == 0 {
-			st.MemTotalMB = 2048
-			st.MemUsedMB = 168
-		}
-		if st.WifiSignalDB == 0 {
-			st.WifiSignalDB = -56
-		}
-		if st.LocalIP == "" || st.LocalIP == "127.0.0.1" {
-			st.LocalIP = "192.0.2.20"
-		}
+		fillDemoActivity(&st)
 	}
+	recordHistory(st)
 	return st
 }
 
@@ -211,18 +227,18 @@ func readMemoryMB() (used, total uint64) {
 	return (memTotalKB - memAvailKB) / 1024, memTotalKB / 1024
 }
 
-func readDiskUsage(path string) (pct float64, freeMB uint64) {
+func readDiskStats(path string) (pct float64, totalMB, usedMB, freeMB uint64) {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(path, &st); err != nil {
-		return 0, 0
+		return 0, 0, 0, 0
 	}
 	total := st.Blocks * uint64(st.Bsize)
 	avail := st.Bavail * uint64(st.Bsize)
 	if total == 0 {
-		return 0, 0
+		return 0, 0, 0, 0
 	}
 	used := total - avail
-	return (float64(used) / float64(total)) * 100.0, avail / (1024 * 1024)
+	return (float64(used) / float64(total)) * 100.0, total / (1024 * 1024), used / (1024 * 1024), avail / (1024 * 1024)
 }
 
 func readUptimeSec() uint64 {

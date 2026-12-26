@@ -2,7 +2,7 @@
 import { S, $, h, fill, add, on, api, head, panel, chips, badge, empty, modeName, hms, stamp, num, now, span, station, distBearing, compass, tag, link, dayKey } from "./core.js";
 import { GeoMap, drawStation } from "./map.js";
 
-const HAS_SPECTRUM = new Set(["ft8", "js8", "aprs", "sat_aprs", "timesig"]);
+const HAS_SPECTRUM = new Set(["ft8", "js8", "aprs", "sat_aprs", "timesig", "radiofax", "navtex", "rtty", "cw", "hf_packet"]);
 
 /* ---------- waterfall ---------- */
 const STOPS = [[0, [16, 24, 38]], [0.25, [43, 47, 119]], [0.52, [176, 69, 122]], [0.78, [255, 180, 76]], [1, [255, 244, 220]]];
@@ -76,11 +76,18 @@ export const live = {
     note = h("div", { class: "waterfall-msg" }, "Waiting for the first spectrum line");
     scale = h("div", { class: "fall-scale" });
     freq = h("div", { class: "freq-readout" }); meta = h("span"); count = h("span"); err = h("span", { class: "hero-err" });
-    const vit = h("dl", { class: "vitals", "aria-label": "Computer" });
+    const vit = h("dl", { class: "vitals vitals-link", "aria-label": "Computer", title: "Open Activity & Usage Monitor", onclick: () => { location.hash = "#activity"; } });
     on("status", () => {
       const y = S.status.sys;
-      fill(vit, [["Processor", num(y.cpu_percent) + "%"], ["Temperature", y.temp_c ? num(y.temp_c) + " °C" : "–"], ["Memory", y.mem_total_mb ? num(y.mem_used_mb / y.mem_total_mb * 100) + "%" : "–"],
-        ["Receiver", y.rtlsdr_found ? "Connected" : "Missing"], ["Running", span(y.uptime_sec).replace(/ \d\d s$/, "")]].map(([k, v]) => h("div", { class: "vital" }, h("dt", null, k), h("dd", null, v))));
+      const freeTxt = y.disk_free_mb >= 1024 ? num(y.disk_free_mb / 1024, 1) + " GB" : (y.disk_free_mb ? num(y.disk_free_mb) + " MB" : "–");
+      fill(vit, [
+        ["CPU", num(y.cpu_percent) + "%"],
+        ["RAM", y.mem_total_mb ? num(y.mem_used_mb / y.mem_total_mb * 100) + "%" : "–"],
+        ["Free disk", freeTxt],
+        ["Temp", y.temp_c ? num(y.temp_c) + " °C" : "–"],
+        ["Receiver", y.rtlsdr_found ? "Connected" : "Missing"],
+        ["Running", span(y.uptime_sec).replace(/ \d\d s$/, "")]
+      ].map(([k, v]) => h("div", { class: "vital" }, h("dt", null, k), h("dd", null, v))));
     });
     body = h("tbody"); more = h("p", { class: "muted" });
     const search = h("input", { type: "search", placeholder: "Search call, flight or text", "aria-label": "Search signals", oninput: (e) => { find = e.target.value.trim().toLowerCase(); signals(); } });
@@ -89,7 +96,7 @@ export const live = {
         h("div", { class: "hero-top" }, h("div", { class: "freq-block" }, freq, h("div", { class: "freq-meta" }, meta, count, err)), vit),
         h("div", { class: "waterfall-wrap" }, fall, note), scale),
       head("Signals", null, search,
-        chips(() => [["all", "All"], ["ft8", "FT8"], ["js8", "JS8"], ["sat_aprs", "Sat packet"], ["aprs", "APRS"], ["acars", "ACARS"]], () => mode, (v) => { mode = v; signals(); }, "Mode"),
+        chips(() => [["all", "All"], ["ft8", "FT8"], ["js8", "JS8"], ["sat_aprs", "Sat packet"], ["aprs", "APRS"], ["acars", "ACARS"], ["radiofax", "Radiofax"], ["navtex", "NAVTEX"], ["rtty", "RTTY"], ["cw", "CW"]], () => mode, (v) => { mode = v; signals(); }, "Mode"),
         h("label", { class: "toggle-chip" }, h("input", { type: "checkbox", onchange: (e) => { good = e.target.checked; signals(); } }), "Highlights only"),
         h("a", { class: "btn btn-small", href: "/api/export/signals.csv" }, "Download CSV")),
       h("div", { class: "table-wrap" }, h("table", { class: "data-table" }, h("thead", null, h("tr", null, h("th", null, "Time"), h("th", null, "Mode"), h("th", null, "From"), h("th", null, "Message"), h("th", { class: "num" }, "SNR"), h("th", { class: "num" }, "Where"), h("th", { class: "num" }, "MHz"))), body)),

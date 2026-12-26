@@ -1,7 +1,15 @@
 
-Linsder, an operating system for a radio ground station.
-By Atil Ihsan Yali, TA1CSF. Built on Alpine Linux.
+  _     ___ _   _ ____  ____  _____ ____
+ | |   |_ _| \ | / ___||  _ \| ____|  _ \
+ | |    | ||  \| \___ \| | | |  _| | |_) |
+ | |___ | || |\  |___) | |_| | |___|  _ <
+ |_____|___|_| \_|____/|____/|_____|_| \_\
 
-Web address:  cat /run/linsder-urls
-Logs:         /var/log/linsderd.log  /var/log/linsder-net.log
+ Radio Ground Station · By Atil Ihsan Yali, TA1CSF · Alpine Linux
+
+ Web console:  cat /run/linsder-urls
+ CLI menu:     linsder-cli  (press q inside to return to shell)
+ Skip menu:    LINSDER_NO_MENU=1 ssh root@<station>
+ Logs:         /var/log/linsderd.log  /var/log/linsder-net.log
+
 

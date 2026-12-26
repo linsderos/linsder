@@ -10,10 +10,14 @@ import (
 
 	"github.com/linsderos/linsder/server/internal/acars"
 	"github.com/linsderos/linsder/server/internal/auth"
+	"github.com/linsderos/linsder/server/internal/bulletins"
 	"github.com/linsderos/linsder/server/internal/clock"
 	"github.com/linsderos/linsder/server/internal/config"
+	"github.com/linsderos/linsder/server/internal/grib"
 	"github.com/linsderos/linsder/server/internal/power"
+	"github.com/linsderos/linsder/server/internal/prop"
 	"github.com/linsderos/linsder/server/internal/radio"
+	"github.com/linsderos/linsder/server/internal/radiofax"
 	"github.com/linsderos/linsder/server/internal/sats"
 	"github.com/linsderos/linsder/server/internal/spacewx"
 	"github.com/linsderos/linsder/server/internal/store"
@@ -52,8 +56,17 @@ func newRig(t *testing.T) *rig {
 	clock.Register(orch, clk)
 	pw := power.New(dir, true, power.Deps{Config: func() config.PowerConfig { return cfg.Get().Power }, Zone: func() *time.Location { return time.UTC },
 		Busy: func() string { return "" }, Passes: func() []power.Pass { return nil }, Changed: func() {}, Log: func(string) {}})
+	fax := radiofax.New(cfg, st, orch, dir, true, radiofax.SchedulerDeps{})
+	radiofax.Register(orch, fax)
+	bul := bulletins.New(cfg, st, orch, dir)
+	bulletins.Register(orch, bul)
+	gb := grib.New(cfg, st, dir, true, nil)
+	grib.RegisterPacket(orch)
+	pr := prop.New(cfg, dir, true, nil, nil)
 	a := auth.NewService(cfg)
-	s := NewServer(cfg, st, a, orch, sv, tunnel.New(cfg, orch.Log, "80"), Extras{Clock: clk, Weather: spacewx.New(dir, func(string) {}), Power: pw}, dir, "", true)
+	s := NewServer(cfg, st, a, orch, sv, tunnel.New(cfg, orch.Log, "80"), Extras{
+		Clock: clk, Weather: spacewx.New(dir, func(string) {}), Power: pw, Radiofax: fax, Bulletins: bul, Grib: gb, Prop: pr,
+	}, dir, "", true)
 	return &rig{h: s.Handler(), cfg: cfg, st: st, tok: a.IssueToken(3600e9)}
 }
 
@@ -79,7 +92,9 @@ func (r *rig) do(method, path, body string, admin bool, hdr map[string]string) (
 func TestLocked(t *testing.T) {
 	r := newRig(t)
 	_ = r.cfg.Update(func(c *config.Config) { c.Security.PublicShowcase = false })
-	reads := []string{"/api/status", "/api/signals", "/api/aircraft", "/api/passes", "/api/stats", "/api/events", "/media/sat/a/b.png", "/api/time", "/api/clock",
+	reads := []string{"/api/status", "/api/activity", "/api/radiofax", "/media/radiofax/a/chart.png", "/api/bulletins",
+		"/api/export/bulletins.csv", "/api/export/bulletins.txt", "/api/grib", "/api/grib/a/download", "/api/prop",
+		"/api/signals", "/api/aircraft", "/api/passes", "/api/passes/active", "/api/stats", "/api/events", "/media/sat/a/b.png", "/api/time", "/api/clock",
 		"/api/satellites", "/api/satellites/live", "/api/satellites/25544/track", "/api/passes/x/path", "/api/sky", "/api/spaceweather", "/api/air",
 		"/api/acars", "/api/range", "/api/export/signals.csv", "/api/export/aircraft.csv", "/api/config", "/api/logs", "/api/power"}
 	for _, p := range reads {
@@ -87,8 +102,10 @@ func TestLocked(t *testing.T) {
 			t.Errorf("GET %s answered %d without a password", p, c)
 		}
 	}
-	writes := []string{"/api/clock/check", "/api/clock/listen", "/api/clock/stop", "/api/tle/check", "/api/spaceweather/refresh",
-		"/api/mode", "/api/password", "/api/tunnel/restart", "/api/system/reboot", "/api/system/shutdown", "/api/power/plan", "/api/power/cancel"}
+	writes := []string{"/api/clock/check", "/api/clock/listen", "/api/clock/stop", "/api/tle/check", "/api/passes/active/stop",
+		"/api/radiofax/capture", "/api/radiofax/stop", "/api/radiofax/x/reprocess", "/api/bulletins/listen", "/api/bulletins/stop",
+		"/api/grib/upload", "/api/grib/fetch", "/api/hfpacket/listen", "/api/hfpacket/stop", "/api/prop/refresh",
+		"/api/spaceweather/refresh", "/api/mode", "/api/password", "/api/tunnel/restart", "/api/system/reboot", "/api/system/shutdown", "/api/power/plan", "/api/power/cancel"}
 	_ = r.cfg.Update(func(c *config.Config) { c.Security.PublicShowcase = true })
 	for _, p := range writes {
 		if c, _ := r.do("POST", p, "{}", false, nil); c != 401 {
@@ -217,5 +234,29 @@ func TestACARSRange(t *testing.T) {
 	}
 	if km := acarsRange([]acars.Message{at(51.6, "", 1), at(51.7, "", 1), at(54, "", 1)}, 51.5, -0.4, since); km != 0 {
 		t.Errorf("%v km from a single message", km)
+	}
+}
+
+func TestHFAndActivity(t *testing.T) {
+	r := newRig(t)
+	for _, p := range []string{"/api/activity", "/api/radiofax", "/api/bulletins", "/api/grib", "/api/prop"} {
+		if c, b := r.do("GET", p, "", false, nil); c != 200 {
+			t.Errorf("GET %s answered %d: %.120s", p, c, b)
+		}
+	}
+	if c, _ := r.do("GET", "/media/radiofax/..%2Fdb/chart.png", "", false, nil); c != 400 && c != 404 {
+		t.Errorf("traversal answered %d", c)
+	}
+	if c, _ := r.do("GET", "/media/radiofax/x/raw.u8", "", false, nil); c != 404 {
+		t.Errorf("raw.u8 should not be served directly, got %d", c)
+	}
+	if c, _ := r.do("PUT", "/api/config", `{"radiofax":{"default_ioc":999}}`, true, nil); c != 400 {
+		t.Errorf("bad radiofax IOC answered %d", c)
+	}
+	if c, _ := r.do("PUT", "/api/config", `{"radiofax":{"auto_capture":false,"save_wav":false,"max_storage_mb":300},"prop":{"enabled":false}}`, true, nil); c != 200 {
+		t.Errorf("valid HF config patch answered %d", c)
+	}
+	if c := r.cfg.Get(); c.Radiofax.AutoCapture || c.Radiofax.SaveWAV || c.Radiofax.MaxStorageMB != 300 || c.Prop.Enabled {
+		t.Errorf("HF config did not persist: %+v %+v", c.Radiofax, c.Prop)
 	}
 }

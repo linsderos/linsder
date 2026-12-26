@@ -19,7 +19,7 @@ case "$ARCH" in
 	*) echo "ERROR: no Linsder build for $ARCH" >&2; exit 1 ;;
 esac
 VERSION="${LINSDER_VERSION:-$(date -u +%Y%m%d)}"
-NATIVE_KEY="$ARCH $(cat "$WORK/build/versions.env" "$WORK/build/build-native.sh" "$WORK"/tools/js8decode/* | sha256sum | cut -d' ' -f1)"
+NATIVE_KEY="$ARCH $(cat "$WORK/build/versions.env" "$WORK/build/build-native.sh" "$WORK"/tools/js8decode/* "$WORK"/tools/hfdecoders/*.c "$WORK"/tools/hfdecoders/*.h "$WORK"/tools/hfdecoders/CMakeLists.txt | sha256sum | cut -d' ' -f1)"
 REUSE_NATIVE=0
 if [ "$(cat "$STAMP" 2>/dev/null)" = "$NATIVE_KEY" ] && [ -x "$STAGE/usr/local/bin/readsb" ]; then
 	REUSE_NATIVE=1
@@ -60,6 +60,11 @@ echo "==> Building linsderd $VERSION for $ARCH"
 		-buildvcs=false -trimpath \
 		-ldflags "-s -w -X github.com/linsderos/linsder/server/internal/api.Version=$VERSION" \
 		-o "$STAGE/usr/local/bin/linsderd" ./cmd/linsderd
+	# shellcheck disable=SC2086
+	env CGO_ENABLED=0 GOOS=linux $GO_ENV go build \
+		-buildvcs=false -trimpath \
+		-ldflags "-s -w" \
+		-o "$STAGE/usr/local/bin/linsder-cli" ./cmd/linsder-cli
 )
 
 # Pre-seed satellite TLEs for offline first boot (non-fatal if CelesTrak is busy)

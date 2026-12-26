@@ -1,7 +1,109 @@
 // Satellites: where they are, when they pass, how fresh the orbits are, and the pictures.
 import { S, $, h, fill, add, on, emit, api, post, head, panel, chips, action, tag, empty, hms, hm, day, dayKey, stamp, num, now, span, ago, station, compass, distBearing, destination, toast } from "./core.js";
 import { GeoMap, drawStation } from "./map.js";
-import { skyPlot } from "./charts.js";
+import { skyPlot, lineChart } from "./charts.js";
+
+let activeRX = null, liveBanner = null, rxModalOpen = false, rxBody = null;
+const fmtMB = (b) => b >= 1e9 ? num(b / 1e9, 2) + " GB" : num((b || 0) / 1e6, 1) + " MB";
+const RX_TAG = {
+  strong: ["good", "Receiving strong"],
+  fair: ["fair", "Signal present"],
+  weak: ["warn", "Weak signal"],
+  overloaded: ["bad", "Overloaded"],
+  silent: ["bad", "No RF / silent"],
+  waiting: ["live", "Listening"],
+};
+
+export async function openActiveSat() {
+  try { activeRX = await api("/api/passes/active"); } catch (_) { /* keep cached */ }
+  rxModalOpen = true;
+  rxBody = h("div");
+  $("sat-dialog-title").textContent = activeRX && activeRX.active ? `Live RX: ${activeRX.satellite}` : "Live satellite reception";
+  fill($("sat-dialog-body"), rxBody);
+  renderRXModal();
+  if (!$("sat-dialog").open) $("sat-dialog").showModal();
+  $("sat-dialog").addEventListener("close", () => { rxModalOpen = false; }, { once: true });
+}
+
+function renderRXBanner() {
+  if (!liveBanner) return;
+  const rx = activeRX;
+  if (!rx || !rx.active) {
+    liveBanner.hidden = true;
+    return;
+  }
+  const [tk, tl] = RX_TAG[rx.quality] || RX_TAG.waiting;
+  liveBanner.hidden = false;
+  fill(liveBanner,
+    h("button", { type: "button", class: "rx-live-btn", onclick: openActiveSat },
+      tag(tk, tl),
+      h("strong", null, rx.satellite),
+      h("span", { class: "muted" }, `${(rx.freq_mhz || 0).toFixed(3)} MHz · SNR ${num(rx.signal_db, 1)} dB · ${rx.mode === "sat_aprs" ? rx.frames_decoded + " pkt" : fmtMB(rx.bytes_recorded)}`),
+      h("span", { class: "push small" }, "Click for live signal & settings →")));
+}
+
+function renderRXModal() {
+  if (!rxModalOpen || !rxBody) return;
+  const rx = activeRX;
+  if (!rx || !rx.active) {
+    fill(rxBody, empty("No satellite capture is active right now. When Meteor-M or a packet satellite pass starts, its live signal quality, decoded stream, and tuning controls appear here."));
+    return;
+  }
+  const [tk, tl] = RX_TAG[rx.quality] || RX_TAG.waiting;
+  const hist = rx.history || [];
+  const spark = hist.length >= 2 ? lineChart({
+    series: [{ name: "SNR dB", color: rx.receiving ? "#7BD389" : "#FFB44C", pts: hist.map((p) => [p.t, p.snr_db]) }],
+    x0: hist[0].t, x1: hist[hist.length - 1].t, y0: 0,
+    y1: Math.max(12, Math.ceil(Math.max(...hist.map((p) => p.snr_db)) + 2)),
+    xTicks: [hist[0].t, hist[hist.length - 1].t], yTicks: [0, 6, 12],
+    fmtX: (v) => hm(v * 1000), fmtY: (v) => num(v, 0) + " dB",
+    label: "Live satellite SNR history",
+  }) : h("p", { class: "muted small" }, "Collecting SNR samples…");
+
+  const gainIn = h("input", { type: "text", value: rx.gain || "auto", placeholder: "auto or 0-49.6" });
+  const ppmIn = h("input", { type: "number", min: -200, max: 200, value: rx.ppm || 0 });
+  const methodSel = h("select", null, [["offline", "Record, then decode"], ["live", "Live SatDump"]].map(([v, t]) => h("option", { value: v, selected: v === (rx.satdump_method || "offline") }, t)));
+  const biasCb = h("input", { type: "checkbox", checked: !!rx.bias_tee });
+  const satMinIn = h("input", { type: "number", min: 0, max: 89, value: rx.sat_min_el || 25 });
+
+  fill(rxBody,
+    h("div", { class: "orbit-bar" },
+      tag(tk, tl),
+      h("strong", null, rx.message || ""),
+      rx.ends_at && h("span", { class: "muted small" }, "Ends " + hm(rx.ends_at) + " (" + span((new Date(rx.ends_at) - now()) / 1000) + " left)")),
+    h("div", { class: "stats" },
+      h("div", { class: "stat" }, h("div", { class: "stat-label" }, "SNR"), h("div", { class: "stat-value" }, num(rx.signal_db, 1) + " dB")),
+      h("div", { class: "stat" }, h("div", { class: "stat-label" }, "Receiving?"), h("div", { class: "stat-value" }, rx.receiving ? "YES" : "NO")),
+      h("div", { class: "stat" }, h("div", { class: "stat-label" }, rx.mode === "sat_aprs" ? "Packets" : "Recorded"), h("div", { class: "stat-value" }, rx.mode === "sat_aprs" ? num(rx.frames_decoded) : fmtMB(rx.bytes_recorded))),
+      h("div", { class: "stat" }, h("div", { class: "stat-label" }, "Sky position"), h("div", { class: "stat-value" }, `${num(rx.el_deg)}° el`), h("div", { class: "stat-note" }, `${compass(rx.az_deg)} (${num(rx.az_deg)}°) · ${num(rx.range_km)} km`)),
+      h("div", { class: "stat" }, h("div", { class: "stat-label" }, "RF Level / Clip"), h("div", { class: "stat-value" }, `${num(rx.level, 3)} / ${num(rx.clipped_pct, 1)}%`)),
+      h("div", { class: "stat" }, h("div", { class: "stat-label" }, "Doppler"), h("div", { class: "stat-value" }, `${rx.doppler_hz > 0 ? "+" : ""}${num(rx.doppler_hz / 1000, 2)} kHz`))),
+    panel("Signal quality over time", h("span", { class: "muted small" }, `${(rx.freq_mhz || 0).toFixed(3)} MHz · ${rx.method || rx.mode}`), spark),
+    panel("Receiving right now", null,
+      rx.recent && rx.recent.length
+        ? h("pre", { class: "logs-box" }, rx.recent.join("\n"))
+        : h("p", { class: "muted small" }, rx.mode === "sat_aprs" ? "Waiting for decoded AX.25 packets…" : "Recording raw I/Q stream for offline LRPT decoding (pictures decode automatically after LOS).")),
+    S.authed ? panel("Quick receiver settings", null,
+      h("div", { class: "form-grid" },
+        h("label", { class: "field" }, h("span", null, "Gain (auto or dB)"), gainIn),
+        h("label", { class: "field" }, h("span", null, "PPM correction"), ppmIn),
+        h("label", { class: "field" }, h("span", null, "Weather decode method"), methodSel),
+        h("label", { class: "field" }, h("span", null, "Min weather elevation°"), satMinIn),
+        h("label", { class: "check-item full" }, biasCb, "Bias tee (4.5 V LNA power)")),
+      h("div", { class: "btn-row spacer-top" },
+        action("Save settings", "Saving…", async () => {
+          await api("/api/config", { method: "PUT", body: { sdr: { gain: gainIn.value.trim() || "auto", ppm: +ppmIn.value, satdump_method: methodSel.value, bias_tee: biasCb.checked, sat_min_elevation: +satMinIn.value } } });
+          toast("Receiver settings saved");
+        }, "btn-primary"),
+        action("Stop capture", "Stopping…", async () => {
+          await post("/api/passes/active/stop");
+          toast("Active capture stopped");
+          activeRX = { active: false };
+          renderRXBanner();
+          renderRXModal();
+        }, "btn-danger")))
+      : h("p", { class: "muted small" }, "Sign in to adjust gain, PPM, bias tee, or stop the capture."));
+}
 
 const KIND = { weather: "Weather", aprs: "Packet relay", fm: "FM voice", linear: "SSB / CW", data: "Data", image: "Pictures" };
 let cat = [], gone = [], tle = null, heardAt = null, live = new Map(), sel = null, passSel = null, track = [], path = [], sun = null;
@@ -163,10 +265,11 @@ function drawAll() { if (S.view !== "satellites" || !map) return; drawOrbit(); d
 export const satellites = {
   id: "satellites", label: "Satellites",
   build(root) {
-    map = new GeoMap({ world: true, span: 360, label: "World map of satellites", draw: drawMap, pick: (hit) => chooseSat(hit ? hit.id : null) });
+    map = new GeoMap({ world: true, span: 360, label: "World map of satellites", draw: drawMap, pick: (hit) => { if (hit && activeRX && activeRX.active && hit.id === activeRX.norad) openActiveSat(); else chooseSat(hit ? hit.id : null); } });
+    liveBanner = h("div", { class: "rx-live-banner", hidden: true });
     next = h("div"); sky = h("div", { class: "center" }); passes = h("table", { class: "data-table" }); list = h("div"); orbit = h("div", { class: "orbit-bar" });
     add(root, [head("Satellites", null, h("input", { type: "search", placeholder: "Search name or mode", "aria-label": "Search satellites", oninput: (e) => { q = e.target.value.trim().toLowerCase(); drawPasses(); drawCat(); drawNext(); } }),
-      chips(() => [["all", "All"], ...Object.entries(KIND)], () => kind, (v) => { kind = v; passSel = null; drawAll(); }, "Kind of satellite")), orbit,
+      chips(() => [["all", "All"], ...Object.entries(KIND)], () => kind, (v) => { kind = v; passSel = null; drawAll(); }, "Kind of satellite")), liveBanner, orbit,
     h("div", { class: "next-grid" }, h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", null, "Next pass")), h("div", { class: "next-in" }, next, sky)), h("div", { class: "panel map-panel" }, map.node)),
     h("p", { class: "muted legend-line" }, "Green: above your horizon. Grey: below it. Amber: chosen, with its path and the area that can hear it. Dark side: night."),
     h("div", { class: "view-head" }, h("h2", null, "Passes in the next 36 hours"), h("div", { class: "filter-bar" },
@@ -174,10 +277,21 @@ export const satellites = {
       h("label", { class: "toggle-chip" }, h("input", { type: "checkbox", onchange: (e) => { only = e.target.checked; drawPasses(); drawNext(); } }), "Can be decoded here"))),
     h("div", { class: "table-wrap scroll-tall" }, passes), h("h2", { class: "section-title" }, "All satellites"), h("div", { class: "table-wrap pad" }, list)]);
   },
-  async show() { drawAll(); loadLive(); loadSun().then(() => map.redraw()); try { await loadSats(); } catch (e) { toast(e.message, true); } },
+  async show() { drawAll(); loadLive(); loadSun().then(() => map.redraw()); api("/api/passes/active").then((v) => { activeRX = v; renderRXBanner(); }).catch(() => { }); try { await loadSats(); } catch (e) { toast(e.message, true); } },
   tick(n) { if (n % 2 === 0) loadLive(); else tickNext(); if (n % 60 === 0) { loadSun(); drawAll(); if (sel) chooseSat(sel, true); } }
 };
 on("tle", (t) => { tle = t; if (S.view === "satellites") { drawOrbit(); emit("reload"); } });
+on("satlive", (d) => {
+  activeRX = d;
+  renderRXBanner();
+  if (!rxModalOpen) return;
+  if (!d || !d.active) { renderRXModal(); return; }
+  // Preserve focus while editing quick-settings inputs; otherwise update live telemetry.
+  const ae = document.activeElement;
+  if (!ae || !rxBody || !rxBody.contains(ae) || !["INPUT", "SELECT"].includes(ae.tagName)) {
+    renderRXModal();
+  }
+});
 on("data", () => { if (S.view === "satellites") loadSats().catch(() => { }); });
 on("timemode", drawAll);
 

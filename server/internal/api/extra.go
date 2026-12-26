@@ -12,20 +12,28 @@ import (
 
 	"github.com/linsderos/linsder/server/internal/acars"
 	"github.com/linsderos/linsder/server/internal/astro"
+	"github.com/linsderos/linsder/server/internal/bulletins"
 	"github.com/linsderos/linsder/server/internal/clock"
 	"github.com/linsderos/linsder/server/internal/config"
 	"github.com/linsderos/linsder/server/internal/decoders"
+	"github.com/linsderos/linsder/server/internal/grib"
 	"github.com/linsderos/linsder/server/internal/power"
+	"github.com/linsderos/linsder/server/internal/prop"
+	"github.com/linsderos/linsder/server/internal/radiofax"
 	"github.com/linsderos/linsder/server/internal/sats"
 	"github.com/linsderos/linsder/server/internal/spacewx"
 	"github.com/linsderos/linsder/server/internal/store"
 )
 
-// Extras are the services behind the sky, clock and space weather pages.
+// Extras are the services behind the sky, clock, space weather, HF data and power pages.
 type Extras struct {
-	Clock   *clock.Service
-	Weather *spacewx.Service
-	Power   *power.Service
+	Clock     *clock.Service
+	Weather   *spacewx.Service
+	Power     *power.Service
+	Radiofax  *radiofax.Service
+	Bulletins *bulletins.Service
+	Grib      *grib.Service
+	Prop      *prop.Service
 }
 
 func (s *Server) extraRoutes(mux *http.ServeMux) {
@@ -41,6 +49,8 @@ func (s *Server) extraRoutes(mux *http.ServeMux) {
 	read("GET /api/satellites", s.handleSatellites)
 	read("GET /api/satellites/live", s.handleSatLive)
 	read("GET /api/satellites/{norad}/track", s.handleSatTrack)
+	read("GET /api/passes/active", s.handleActivePass)
+	admin("POST /api/passes/active/stop", s.handleActivePassStop)
 	read("GET /api/passes/{id}/path", s.handlePassPath)
 	admin("POST /api/tle/check", s.handleTLECheck)
 
@@ -53,6 +63,7 @@ func (s *Server) extraRoutes(mux *http.ServeMux) {
 	read("GET /api/export/signals.csv", s.handleExportSignals)
 	read("GET /api/export/aircraft.csv", s.handleExportAircraft)
 	s.powerRoutes(read, admin)
+	s.hfRoutes(mux, read, admin)
 }
 
 func fail(w http.ResponseWriter, code int, err error) {
@@ -149,6 +160,17 @@ func (s *Server) handleSatTrack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, pts)
+}
+
+func (s *Server) handleActivePass(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.sats.ActiveRX())
+}
+
+func (s *Server) handleActivePassStop(w http.ResponseWriter, r *http.Request) {
+	s.orch.Release("meteor")
+	s.orch.Release("sat_aprs")
+	s.sats.ClearActiveRX()
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handlePassPath(w http.ResponseWriter, r *http.Request) {

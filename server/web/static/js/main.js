@@ -2,15 +2,17 @@
 import { S, $, h, on, emit, api, post, toast, now, hms, syncClock, modeName, num, ask, span, stamp, located } from "./core.js";
 import { live, aprs } from "./live.js";
 import { aircraft, acars } from "./air.js";
-import { satellites, pictures } from "./sats.js";
+import { satellites, pictures, openActiveSat } from "./sats.js";
 import { skyView, hf } from "./sky.js";
+import { radiofax } from "./radiofax.js";
+import { activity } from "./activity.js";
 import { clock } from "./clock.js";
 import { tools } from "./tools.js";
 import { settings } from "./settings.js";
 import { needsSetup, openSetup } from "./setup.js";
 import { power, batteryIcon, batteryState, planText, cancelPlan } from "./power.js";
 
-const VIEWS = [live, aircraft, acars, satellites, pictures, aprs, hf, skyView, clock, tools, power, settings];
+const VIEWS = [live, aircraft, acars, satellites, pictures, aprs, radiofax, hf, skyView, clock, tools, activity, power, settings];
 const OLD = { flights: "aircraft", highlights: "live", station: "settings" }; // earlier bookmarks
 const built = new Set();
 let ready = false;
@@ -113,6 +115,10 @@ function connect() {
   hear("spectrum", (d) => emit("spectrum", d));
   hear("tle", (d) => emit("tle", d));
   hear("spacewx", () => emit("spacewx"));
+  hear("radiofax", (d) => emit("radiofax", d));
+  hear("bulletin", (d) => emit("bulletin", d));
+  hear("prop", () => emit("prop"));
+  hear("satlive", (d) => emit("satlive", d));
   es.onerror = () => {
     es.close();
     source = null;
@@ -157,7 +163,11 @@ document.querySelectorAll("[data-tz]").forEach((n) => n.addEventListener("click"
 mark();
 $("bat-pill").addEventListener("click", () => { location.hash = "#power"; });
 $("plan-cancel").addEventListener("click", () => cancelPlan().then(plan).catch((e) => toast(e.message, true)));
-$("mode-pill").addEventListener("click", () => { location.hash = "#settings"; });
+$("mode-pill").addEventListener("click", () => {
+  const m = S.status && S.status.radio && S.status.radio.mode;
+  if (m === "meteor" || m === "sat_aprs") openActiveSat();
+  else location.hash = "#settings";
+});
 $("pw-go").addEventListener("click", openSetup);
 const signin = () => { $("login-error").hidden = true; $("login-password").value = ""; if (!$("login-dialog").open) $("login-dialog").showModal(); };
 $("auth-btn").addEventListener("click", async () => {

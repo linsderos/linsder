@@ -16,11 +16,15 @@ import (
 
 	"github.com/linsderos/linsder/server/internal/api"
 	"github.com/linsderos/linsder/server/internal/auth"
+	"github.com/linsderos/linsder/server/internal/bulletins"
 	"github.com/linsderos/linsder/server/internal/clock"
 	"github.com/linsderos/linsder/server/internal/config"
 	"github.com/linsderos/linsder/server/internal/demo"
+	"github.com/linsderos/linsder/server/internal/grib"
 	"github.com/linsderos/linsder/server/internal/power"
+	"github.com/linsderos/linsder/server/internal/prop"
 	"github.com/linsderos/linsder/server/internal/radio"
+	"github.com/linsderos/linsder/server/internal/radiofax"
 	"github.com/linsderos/linsder/server/internal/sats"
 	"github.com/linsderos/linsder/server/internal/spacewx"
 	"github.com/linsderos/linsder/server/internal/store"
@@ -77,6 +81,38 @@ func main() {
 	clk := clock.New(cfg, *demoMode)
 	clock.Register(orch, clk)
 	wx := spacewx.New(*dataDir, orch.Log.Add)
+	bulSvc := bulletins.New(cfg, st, orch, *dataDir)
+	bulletins.Register(orch, bulSvc)
+	gribSvc := grib.New(cfg, st, *dataDir, *demoMode, orch.Log.Add)
+	grib.RegisterPacket(orch)
+	propSvc := prop.New(cfg, *dataDir, *demoMode, orch.Log.Add, func() {
+		st.Broadcast(store.SSEMessage{Type: "prop", Data: map[string]bool{"ok": true}})
+	})
+	faxSvc := radiofax.New(cfg, st, orch, *dataDir, *demoMode, radiofax.SchedulerDeps{
+		Bands:     func() []spacewx.Band { return wx.Get().Bands },
+		ClockSane: sats.ClockSane,
+		NTPSynced: func() bool { return clk.Status().Chrony.Synced },
+		RadioClock: func(stID string, mins int) error {
+			if stID == "" {
+				stID = "rwm-9996"
+			}
+			orch.Preempt("timesig", time.Now().Add(time.Duration(mins)*time.Minute), map[string]string{"station": stID})
+			return nil
+		},
+		Bulletin: func(mode string, freqMHz float64, mins int, label string) error {
+			return bulSvc.Listen(bulletins.ListenReq{Mode: mode, FreqMHz: freqMHz, Minutes: mins, Label: label})
+		},
+		SatSoon: func(within time.Duration) bool {
+			now := time.Now()
+			for _, p := range satSvc.Upcoming() {
+				if p.Capture && p.AOS.Before(now.Add(within)) && p.LOS.After(now) {
+					return true
+				}
+			}
+			return false
+		},
+	})
+	radiofax.Register(orch, faxSvc)
 	var apiSrv *api.Server
 	pow := power.New(*dataDir, *demoMode, power.Deps{
 		Config:  func() config.PowerConfig { return cfg.Get().Power },
@@ -90,14 +126,20 @@ func main() {
 		Changed: func() { st.Broadcast(store.SSEMessage{Type: "status", Data: apiSrv.BuildStatus(false)}) },
 		Log:     orch.Log.Add,
 	})
-	apiSrv = api.NewServer(cfg, st, authSvc, orch, satSvc, tun, api.Extras{Clock: clk, Weather: wx, Power: pow}, *dataDir, *webDir, *demoMode)
+	apiSrv = api.NewServer(cfg, st, authSvc, orch, satSvc, tun, api.Extras{
+		Clock: clk, Weather: wx, Power: pow, Radiofax: faxSvc, Bulletins: bulSvc, Grib: gribSvc, Prop: propSvc,
+	}, *dataDir, *webDir, *demoMode)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	go orch.Run(ctx)
 	go satSvc.Run(ctx)
+	go satSvc.TrackSatAPRS(ctx)
 	go clk.Run(ctx)
+	go faxSvc.Run(ctx)
+	go gribSvc.Run(ctx, sats.ClockSane)
+	go propSvc.Run(ctx, sats.ClockSane)
 	powerDone := make(chan struct{})
 	go func() { pow.Run(ctx); close(powerDone) }()
 	if !*demoMode {
@@ -106,7 +148,7 @@ func main() {
 			func() bool { return sats.ClockSane(time.Now()) },
 			func() { st.Broadcast(store.SSEMessage{Type: "spacewx", Data: map[string]bool{"ok": true}}) })
 	} else {
-		demo.Run(ctx, cfg, st, orch, satSvc, clk, wx, *dataDir)
+		demo.Run(ctx, cfg, st, orch, satSvc, clk, wx, faxSvc, bulSvc, gribSvc, propSvc, *dataDir)
 		log.Println("linsderd running in DEMO mode (simulated SDR traffic)")
 	}
 
@@ -156,9 +198,16 @@ func stationZone(name string) *time.Location {
 	return time.UTC
 }
 
-// recording names the satellite work that sleep or shutdown would destroy.
+// recording names the satellite or HF broadcast work that sleep or shutdown would destroy.
 func recording(orch *radio.Orchestrator, st *store.Store) string {
 	if orch.Busy() {
+		m := orch.Status().Mode
+		if m == "radiofax" {
+			return "A radiofax chart is being captured"
+		}
+		if m == "navtex" || m == "rtty" || m == "cw" || m == "hf_packet" {
+			return "An HF data broadcast is being captured"
+		}
 		return "A satellite pass is being received"
 	}
 	for _, p := range st.GetSatPasses() {

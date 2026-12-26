@@ -74,8 +74,9 @@ type Service struct {
 	heardAt  time.Time
 	fetching bool
 
-	live   []Live
-	liveAt time.Time
+	live     []Live
+	liveAt   time.Time
+	activeRX LiveRX
 
 	kick     chan struct{}
 	decodeMu sync.Mutex // one SatDump job at a time, it needs a lot of memory

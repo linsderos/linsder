@@ -110,6 +110,18 @@ export async function api(url, opts = {}) {
   return data;
 }
 export const post = (url, body) => api(url, { method: "POST", body: body || {} });
+export async function apiForm(url, formData) {
+  let res;
+  try { res = await fetch(url, { method: "POST", credentials: "same-origin", headers: { "X-Linsder": "1" }, body: formData }); }
+  catch (_) { throw new Error("The station does not answer"); }
+  let data = null;
+  if ((res.headers.get("content-type") || "").includes("json")) { try { data = await res.json(); } catch (_) { /* ignore */ } }
+  if (!res.ok) {
+    if (res.status === 401) emit("locked");
+    throw new Error((data && data.error) || "Upload failed with error " + res.status);
+  }
+  return data;
+}
 
 // Runs a button's work once, with the button locked meanwhile.
 export function busy(btn, work) {
@@ -209,6 +221,10 @@ export function fromGrid(g) {
 }
 
 /* ---------- radio modes ---------- */
-export const MODES = { auto: "Auto patrol", ft8: "FT8", js8: "JS8", aprs: "APRS", sat_aprs: "Sat packet", acars: "ACARS", adsb: "ADS-B", meteor: "Weather sat", timesig: "Radio clock", idle: "Idle" };
+export const MODES = {
+  auto: "Auto patrol", ft8: "FT8", js8: "JS8", aprs: "APRS", sat_aprs: "Sat packet",
+  acars: "ACARS", adsb: "ADS-B", meteor: "Weather sat", timesig: "Radio clock",
+  radiofax: "Radiofax", navtex: "NAVTEX", rtty: "RTTY", cw: "CW", hf_packet: "HF packet", idle: "Idle"
+};
 export const modeName = (id) => MODES[id] || id || "Idle";
 export const badge = (id) => h("span", { class: "mode-badge b-" + (/^[a-z0-9_]+$/.test(id || "") ? id : "x") }, modeName(id));

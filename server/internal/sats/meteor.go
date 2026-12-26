@@ -73,6 +73,22 @@ func (s *Service) runMeteor(ctx context.Context, e *radio.Env) error {
 		secs = int(time.Until(e.Until).Seconds())
 	}
 
+	norad, _ := strconv.Atoi(e.Params["norad"])
+	startAt := time.Now().UTC()
+	var endsAt *time.Time
+	if !e.Until.IsZero() {
+		t := e.Until.UTC()
+		endsAt = &t
+	}
+	rx := LiveRX{
+		Active: true, PassID: id, Satellite: sat, NORAD: norad, Mode: "meteor",
+		Method: method, FreqMHz: freq, StartedAt: &startAt, EndsAt: endsAt,
+		Quality: "waiting", Message: "Starting Meteor-M LRPT capture",
+	}
+	s.fillLook(&rx)
+	s.SetActiveRX(rx)
+	defer s.ClearActiveRX()
+
 	if method == "live" {
 		args := []string{"live", e.Cfg.SDR.SatDumpPipeline, outDir, "--source", "rtlsdr",
 			"--samplerate", "1.024e6", "--frequency", freq2(freq), "--timeout", strconv.Itoa(secs)}
@@ -89,7 +105,13 @@ func (s *Service) runMeteor(ctx context.Context, e *radio.Env) error {
 			return err
 		}
 		out, _ := cmd.StdoutPipe()
-		go radio.PumpLines(out, func(l string) { e.Log.Add("satdump: " + l) })
+		go radio.PumpLines(out, func(l string) {
+			e.Log.Add("satdump: " + l)
+			parseSatdumpTelemetry(l, &rx)
+			s.fillLook(&rx)
+			s.appendHist(&rx, rx.SignalDB)
+			s.SetActiveRX(rx)
+		})
 		if err := cmd.Start(); err != nil {
 			return err
 		}
@@ -117,7 +139,30 @@ func (s *Service) runMeteor(ctx context.Context, e *radio.Env) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(1 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				sigDB, lvl, clip, sz, ok := SampleTailSignal(raw, 1024000)
+				rx.BytesRecorded = sz
+				if ok {
+					rx.SignalDB, rx.Level, rx.ClippedPct = sigDB, lvl, clip
+					rx.Receiving, rx.Quality, rx.Message = classifyMeteor(sigDB, lvl, clip)
+					s.appendHist(&rx, sigDB)
+				}
+				s.fillLook(&rx)
+				s.SetActiveRX(rx)
+			}
+		}
+	}()
 	_ = cmd.Wait() // ends at LOS when ctx hits its deadline
+	<-done
 
 	// Decode in the background so the dongle is free for the next mode right away.
 	go func() {

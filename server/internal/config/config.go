@@ -89,15 +89,58 @@ type PowerConfig struct {
 	Economy       bool   `json:"economy"`     // slower processor while on battery
 }
 
+// RadiofaxConfig controls HF WEFAX / Radiofax capture, storage and scheduling.
+type RadiofaxConfig struct {
+	AutoCapture      bool     `json:"auto_capture"`
+	DisabledStations []string `json:"disabled_stations"` // station IDs explicitly disabled by user
+	DefaultIOC       int      `json:"default_ioc"`       // 576 or 288
+	DefaultLPM       int      `json:"default_lpm"`       // 60, 90, 120, 240
+	SaveWAV          bool     `json:"save_wav"`          // optional 12 kHz WAV for fldigi
+	MaxStorageMB     int      `json:"max_storage_mb"`
+	YieldToSats      bool     `json:"yield_to_sats"`
+	ClockCheck       bool     `json:"clock_check"` // periodically verify schedule via radio clock when NTP is absent
+}
+
+// BulletinsConfig controls NAVTEX, RTTY, CW and passive HF packet decoding.
+type BulletinsConfig struct {
+	AutoCapture     bool    `json:"auto_capture"`
+	NAVTEXEnabled   bool    `json:"navtex_enabled"`
+	NAVTEXFreqKHz   float64 `json:"navtex_freq_khz"`
+	RTTYEnabled     bool    `json:"rtty_enabled"`
+	CWEnabled       bool    `json:"cw_enabled"`
+	HFPacketEnabled bool    `json:"hf_packet_enabled"`
+	MaxCount        int     `json:"max_count"`
+}
+
+// GribConfig controls the local GRIB / Winlink forecast vault and optional NOAA GFS pulls.
+type GribConfig struct {
+	AutoFetchGFS bool `json:"auto_fetch_gfs"`
+	FetchHours   int  `json:"fetch_hours"`
+	MaxStorageMB int  `json:"max_storage_mb"`
+}
+
+// PropConfig controls optional amateur HF propagation reports (PSK Reporter, WSPRnet, RBN).
+type PropConfig struct {
+	Enabled       bool     `json:"enabled"`
+	Sources       []string `json:"sources"` // pskreporter, wsprnet, rbn
+	Callsign      string   `json:"callsign"`
+	PollMin       int      `json:"poll_min"`
+	UploadEnabled bool     `json:"upload_enabled"` // explicit opt-in; requires real station callsign
+}
+
 type Config struct {
-	Station  StationConfig  `json:"station"`
-	SDR      SDRConfig      `json:"sdr"`
-	Tunnel   TunnelConfig   `json:"tunnel"`
-	Security SecurityConfig `json:"security"`
-	Wifi     WifiConfig     `json:"wifi"`
-	Time     TimeConfig     `json:"time"`
-	Feeds    FeedsConfig    `json:"feeds"`
-	Power    PowerConfig    `json:"power"`
+	Station   StationConfig   `json:"station"`
+	SDR       SDRConfig       `json:"sdr"`
+	Tunnel    TunnelConfig    `json:"tunnel"`
+	Security  SecurityConfig  `json:"security"`
+	Wifi      WifiConfig      `json:"wifi"`
+	Time      TimeConfig      `json:"time"`
+	Feeds     FeedsConfig     `json:"feeds"`
+	Power     PowerConfig     `json:"power"`
+	Radiofax  RadiofaxConfig  `json:"radiofax"`
+	Bulletins BulletinsConfig `json:"bulletins"`
+	Grib      GribConfig      `json:"grib"`
+	Prop      PropConfig      `json:"prop"`
 }
 
 type Manager struct {
@@ -161,6 +204,22 @@ func DefaultConfig() Config {
 		Power: PowerConfig{
 			SleepAt: "23:30", WakeAt: "07:00", Days: []int{0, 1, 2, 3, 4, 5, 6},
 			WakeForPasses: true, LowPercent: 5, LowAction: "shutdown",
+		},
+		Radiofax: RadiofaxConfig{
+			AutoCapture: true, DisabledStations: []string{},
+			DefaultIOC: 576, DefaultLPM: 120, SaveWAV: true, MaxStorageMB: 500,
+			YieldToSats: true, ClockCheck: true,
+		},
+		Bulletins: BulletinsConfig{
+			AutoCapture: true, NAVTEXEnabled: true, NAVTEXFreqKHz: 518,
+			RTTYEnabled: true, CWEnabled: true, HFPacketEnabled: true, MaxCount: 1000,
+		},
+		Grib: GribConfig{
+			AutoFetchGFS: true, FetchHours: 6, MaxStorageMB: 250,
+		},
+		Prop: PropConfig{
+			Enabled: true, Sources: []string{"pskreporter", "wsprnet", "rbn"},
+			PollMin: 15, UploadEnabled: false,
 		},
 	}
 }
@@ -257,6 +316,36 @@ func NewManager(dataDir string) (*Manager, error) {
 	if m.cfg.Feeds.TLEHours < 2 {
 		m.cfg.Feeds.TLEHours = 6
 	}
+	if m.cfg.Radiofax.DefaultIOC != 288 && m.cfg.Radiofax.DefaultIOC != 576 {
+		m.cfg.Radiofax.DefaultIOC = 576
+	}
+	if m.cfg.Radiofax.DefaultLPM != 60 && m.cfg.Radiofax.DefaultLPM != 90 && m.cfg.Radiofax.DefaultLPM != 120 && m.cfg.Radiofax.DefaultLPM != 240 {
+		m.cfg.Radiofax.DefaultLPM = 120
+	}
+	if m.cfg.Radiofax.MaxStorageMB < 50 {
+		m.cfg.Radiofax.MaxStorageMB = 500
+	}
+	if m.cfg.Bulletins.NAVTEXFreqKHz <= 0 {
+		m.cfg.Bulletins.NAVTEXFreqKHz = 518
+	}
+	if m.cfg.Bulletins.MaxCount < 50 {
+		m.cfg.Bulletins.MaxCount = 1000
+	}
+	if m.cfg.Grib.FetchHours < 3 {
+		m.cfg.Grib.FetchHours = 6
+	}
+	if m.cfg.Grib.MaxStorageMB < 20 {
+		m.cfg.Grib.MaxStorageMB = 250
+	}
+	if m.cfg.Prop.PollMin < 5 {
+		m.cfg.Prop.PollMin = 15
+	}
+	if m.cfg.Prop.Sources == nil {
+		m.cfg.Prop.Sources = []string{"pskreporter", "wsprnet", "rbn"}
+	}
+	if m.cfg.Radiofax.DisabledStations == nil {
+		m.cfg.Radiofax.DisabledStations = []string{}
+	}
 
 	if err := m.saveLocked(); err != nil {
 		return nil, err
@@ -274,6 +363,8 @@ func (m *Manager) Get() Config {
 	c.Feeds.Hidden = append([]int{}, m.cfg.Feeds.Hidden...)
 	c.Feeds.Capture = append([]int{}, m.cfg.Feeds.Capture...)
 	c.Power.Days = append([]int{}, m.cfg.Power.Days...)
+	c.Radiofax.DisabledStations = append([]string{}, m.cfg.Radiofax.DisabledStations...)
+	c.Prop.Sources = append([]string{}, m.cfg.Prop.Sources...)
 	return c
 }
 

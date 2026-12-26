@@ -28,7 +28,7 @@ import urllib.request
 
 NEW_PASSWORD = "chosen-by-the-owner"
 CARD_PASSWORD = "written-on-the-card"
-TOOLS = ["readsb", "satdump", "acarsdec", "decode_ft8", "js8decode", "rtl_fm", "rtl_sdr", "rtl_biast", "direwolf", "cloudflared"]
+TOOLS = ["linsder-cli", "readsb", "satdump", "acarsdec", "decode_ft8", "js8decode", "wefaxdecode", "navtexdecode", "rttydecode", "cwdecode", "rtl_fm", "rtl_sdr", "rtl_biast", "direwolf", "cloudflared"]
 
 
 def say(text):

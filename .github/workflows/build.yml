@@ -83,7 +83,7 @@ jobs:
             .stage-apks.txt
             .stage-native.stamp
             .sources.tar.xz
-          key: native2-${{ matrix.name }}-${{ hashFiles('build/versions.env', 'build/build-native.sh', 'tools/js8decode/**') }}
+          key: native3-${{ matrix.name }}-${{ hashFiles('build/versions.env', 'build/build-native.sh', 'tools/js8decode/**', 'tools/hfdecoders/**') }}
       - name: Build
         run: |
           . ./build/versions.env

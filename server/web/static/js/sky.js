@@ -46,7 +46,7 @@ export const BEACONS = [["4U1UN", "New York", 40.75, -73.97], ["VE8AT", "Arctic 
 const BANDS = [14.1, 18.11, 21.15, 24.93, 28.2];
 export const beaconAt = (band, ms) => (Math.floor(ms / 10000) - band + 18000) % 18;
 
-let wx = null, hbox, bnow, hmap, sunAt = null, slot = -1;
+let wx = null, propData = null, hbox, pbox, bnow, hmap, sunAt = null, slot = -1;
 const G = ["", "G1 minor", "G2 moderate", "G3 strong", "G4 severe", "G5 extreme"];
 const kpState = (k) => k >= 5 ? ["bad", "Storm"] : k >= 4 ? ["warn", "Unsettled"] : ["good", "Quiet"];
 const GRADE = { good: ["good", "Good"], fair: ["fair", "Fair"], poor: ["warn", "Poor"], closed: ["bad", "Closed"] };
@@ -73,11 +73,42 @@ function drawHF() {
     panel("Alerts in the last week", null, wx.alerts.length ? wx.alerts.map((a) => h("details", { class: "alert" }, h("summary", null, tag(a.kind === "alert" ? "bad" : a.kind === "summary" ? "none" : "warn", a.kind[0].toUpperCase() + a.kind.slice(1)), " ", a.title, h("span", { class: "muted" }, " " + stamp(a.t))), h("pre", { class: "acars-text" }, a.text))) : h("p", { class: "muted" }, "None"), wx.bulletin && h("p", { class: "muted" }, wx.bulletin)),
     h("p", { class: "muted" }, "Data: NOAA Space Weather Prediction Center, " + ago(wx.updated) + (wx.failed.length ? ". Not available last time: " + wx.failed.join(", ") : "") + ". ", action("Update now", "Updating…", async () => { wx = await post("/api/spaceweather/refresh"); drawHF(); })));
 }
+async function loadProp() {
+  try { propData = await api("/api/prop"); drawProp(); } catch (_) { /* ignore */ }
+}
+function drawProp() {
+  if (!pbox || !propData) return;
+  const spots = propData.spots || [];
+  const errs = Object.entries(propData.errors || {});
+  if (!propData.enabled) {
+    fill(pbox, h("p", { class: "muted" }, "Propagation reports (PSK Reporter, WSPRnet, RBN) are turned off in Settings."));
+    return;
+  }
+  fill(pbox,
+    h("div", { class: "orbit-bar" },
+      tag("good", "Read-only" + (propData.target ? " · " + propData.target : "")),
+      propData.updated && h("span", { class: "muted small" }, "Updated " + ago(propData.updated)),
+      h("span", { class: "muted small" }, propData.upload_enabled ? "Spot upload ON" : "Spot upload OFF"),
+      action("Refresh spots", "Fetching…", async () => { propData = await post("/api/prop/refresh"); drawProp(); })),
+    errs.length > 0 && h("p", { class: "muted small" }, "Unavailable: " + errs.map(([k, v]) => `${k} (${v})`).join(", ")),
+    spots.length ? h("div", { class: "table-wrap" }, h("table", { class: "data-table compact" },
+      h("thead", null, h("tr", null, h("th", null, "Network"), h("th", null, "Band"), h("th", null, "Mode"), h("th", null, "TX"), h("th", null, "RX"), h("th", { class: "num" }, "SNR"), h("th", null, "Time"))),
+      h("tbody", null, spots.slice(0, 30).map((s) => h("tr", null,
+        h("td", null, tag("fair", s.source)),
+        h("td", { class: "call-cell" }, s.band || (s.freq_mhz ? s.freq_mhz.toFixed(3) : "–")),
+        h("td", null, s.mode || "–"),
+        h("td", { class: "call-cell" }, s.sender || "–", s.grid && h("div", { class: "muted small" }, s.grid)),
+        h("td", null, s.receiver || "–"),
+        h("td", { class: "num" }, s.snr == null ? "–" : num(s.snr) + " dB"),
+        h("td", { class: "time-cell" }, stamp(s.time)))))))
+      : h("p", { class: "muted" }, "No propagation reports yet. Set a callsign or grid square in Settings, or click Refresh spots."),
+    h("p", { class: "muted small spacer-top" }, "Propagation telemetry from PSK Reporter, WSPRnet (wspr.live), and Reverse Beacon Network (not meteorology). Turn on or off under Settings → Radiofax & HF data."));
+}
 async function loadHF() { wx = await api("/api/spaceweather"); drawHF(); }
 export const hf = {
   id: "hf", label: "Shortwave",
   build(root) {
-    hbox = h("div"); bnow = h("div");
+    hbox = h("div"); pbox = h("div"); bnow = h("div");
     hmap = new GeoMap({ world: true, span: 360, label: "Day and night with beacons", draw(c, m) {
       m.night(c, sunAt);
       const live = new Map(BANDS.map((f, i) => [beaconAt(i, now()), f]));
@@ -85,10 +116,12 @@ export const hf = {
       drawStation(c, m, station());
     } });
     add(root, [head("Shortwave and space weather", "How the sun treats the HF bands today."), hbox,
+      panel("Amateur propagation reports (PSK Reporter · WSPRnet · RBN)", null, pbox),
       h("div", { class: "two" }, panel("Beacons to test the bands", null, bnow, h("p", { class: "muted small" }, "Eighteen stations take turns in Morse code, each stepping from 100 W down to 0.1 W. Hearing one proves that path is open. Some may be off the air.")), panel("Day and night", null, h("div", { class: "map-panel" }, hmap.node), h("p", { class: "muted small" }, "Paths along the edge of night are often strongest.")))]);
   },
-  show() { loadHF().catch((e) => fill(hbox, empty(e.message))); drawBeacons(); loadSky().then((s) => { sunAt = s.subsolar; hmap.redraw(); }).catch(() => { }); },
+  show() { loadHF().catch((e) => fill(hbox, empty(e.message))); loadProp(); drawBeacons(); loadSky().then((s) => { sunAt = s.subsolar; hmap.redraw(); }).catch(() => { }); },
   tick(n) { drawBeacons(); const k = Math.floor(now() / 10000); if (k !== slot) { slot = k; hmap.redraw(); } if (n % 300 === 0) this.show(); }
 };
 on("spacewx", () => S.view === "hf" && loadHF().catch(() => { }));
-on("timemode", drawHF);
+on("prop", () => S.view === "hf" && loadProp());
+on("timemode", () => { drawHF(); drawProp(); });

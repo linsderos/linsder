@@ -20,3 +20,8 @@ config/linsder.conf
 config/*.env
 *.token
 .sources.tar.xz
+tools/hfdecoders/wefaxdecode
+tools/hfdecoders/navtexdecode
+tools/hfdecoders/rttydecode
+tools/hfdecoders/cwdecode
+tools/hfdecoders/hf_selftest
