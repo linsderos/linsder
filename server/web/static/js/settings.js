@@ -1,7 +1,7 @@
 // Receiver control and every setting.
-import { S, $, h, fill, add, on, emit, api, post, head, panel, action, tag, busy, modeName, MODES, toast, ask, span, now, num, toGrid, fromGrid, stamp } from "./core.js";
+import { S, $, h, fill, add, on, emit, api, post, head, panel, action, tag, busy, modeName, MODES, toast, ask, span, now, num, toGrid, fromGrid, stamp, link } from "./core.js";
 
-let gate, wrap, modes, form, logs, tun, pw;
+let gate, wrap, modes, form, logs, tun, pw, about;
 const PATROL = ["ft8", "js8", "sat_aprs", "aprs", "acars", "adsb"];
 
 function drawModes() {
@@ -84,8 +84,13 @@ async function save(ev) {
 }
 async function loadLogs() { const d = await api("/api/logs"); logs.textContent = d.lines.join("\n") || "Empty"; logs.scrollTop = logs.scrollHeight; }
 
+function drawVersion() {
+  const v = S.authed && S.status && S.status.version;
+  if (about) fill(about, v && ["Linsder " + v + ". ", link("https://github.com/linsderos/linsder/releases", "All versions")]);
+}
 function gateState() {
   if (!gate) return;
+  drawVersion();
   gate.hidden = S.authed; wrap.hidden = !S.authed;
   if (S.authed && S.view === "settings") { drawModes(); drawTunnel(); loadForm().catch((e) => toast(e.message, true)); loadLogs().catch(() => { }); }
 }
@@ -97,8 +102,9 @@ export const settings = {
       h("h2", { class: "full" }, "Password"), F("current", "Current password", h("input", { type: "password", required: true, autocomplete: "current-password" })), F("fresh", "New password, at least 8 characters", h("input", { type: "password", required: true, minlength: 8, autocomplete: "new-password" })), check("ssh", "Change the SSH and console password to the same one"), h("div", { class: "form-actions" }, h("button", { type: "submit", class: "btn btn-primary" }, "Change password")));
     gate = h("div", { class: "empty-state" }, h("p", null, "Sign in to control the receiver and change settings."), h("button", { type: "button", class: "btn btn-primary", onclick: () => emit("signin") }, "Sign in"));
     wrap = h("div", null, panel("Mode", null, modes), buildForm(), pw, panel("Receiver log", action("Refresh", "Loading…", loadLogs), logs));
-    add(root, [head("Settings"), gate, wrap]);
+    about = h("span"); drawVersion();
+    add(root, [head("Settings", about), gate, wrap]);
   },
   show: gateState
 };
-on("auth", gateState); on("status", () => { if (S.view === "settings") { drawModes(); drawTunnel(); } }); on("radio", drawModes);
+on("auth", gateState); on("status", () => { if (S.view === "settings") { drawModes(); drawTunnel(); drawVersion(); } }); on("radio", drawModes);
