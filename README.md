@@ -18,7 +18,7 @@ Linsder loads into memory and keeps settings, pictures and logs on the stick. It
 
 | Signal | Frequency | What you get |
 | --- | --- | --- |
-| Aircraft (ADS-B) | 1090 MHz | Offline map with height, speed, trails, reception range and emergency codes |
+| Aircraft (ADS-B) | 1090 MHz | Offline map with height, speed, trails, reception range, emergency codes, and optional Flightradar24 data sharing |
 | Aircraft text (ACARS) | about 131 MHz | Messages between airliners and the ground. Long ones are joined from their parts, and most coded ones are put into plain words: positions, measured weather, requests, fault reports |
 | Weather satellites | 137.9 MHz | Automatic recordings of Meteor-M2 3 and 4, with coastlines drawn over the picture |
 | APRS | 144.8 or 144.39 MHz, 145.825 MHz | Positions and messages from ham stations, direct and through satellites |
@@ -41,6 +41,7 @@ The console has more to offer:
 - **Tools:** antenna lengths, distances, locators and unit conversions
 - **Power:** battery level and watts, planned sleep, wake-up before a satellite pass, and a guard that switches off before the battery is empty. Not every computer wakes up by its own clock: try it once with a wake-up in 2 minutes
 - **Remote access:** optional, through your own Cloudflare Tunnel
+- **Flightradar24 sharing:** optional, opt-in official `fr24feed` integration (downloaded on demand on your station, never bundled) plus optional LAN Beast TCP / AVR TCP output for external feeders
 
 ## Which file do I need?
 
@@ -100,11 +101,23 @@ sudo dd if=u-boot/BOARD/u-boot-rockchip.bin of=/dev/sdX bs=32k seek=1 conv=fsync
 
 Everything else is set in the browser and kept in the `LINSDERDATA` partition, which Linsder makes in the free space of the stick at the first start.
 
+## Sharing ADS-B data with Flightradar24
+
+Linsder stays strictly local by default. If you want to contribute your 1090 MHz ADS-B reception to [Flightradar24](https://www.flightradar24.com/share-your-data), open **Aircraft → Flightradar24 data sharing** (or **Settings → Flightradar24 data sharing**) and follow the 5 steps:
+
+1. **Get an account and sharing key** on [flightradar24.com/share-your-data](https://www.flightradar24.com/share-your-data). To generate a brand-new key interactively using the official wizard over SSH, run `linsder-cli fr24 signup` (it downloads `fr24feed` if needed and imports the resulting key into Linsder automatically).
+2. **Install official `fr24feed`** directly from the web console (or run `linsder-cli fr24 install`). Linsder fetches the unmodified official package straight from `repo-feed.flightradar24.com`, verifies its size and SHA-256 against the official repository index, and stores it in `/data/fr24/bin/fr24feed`. Supports `x86_64`, `x86` (`i386`), and `arm64`.
+3. **Enter your `fr24key` and enable sharing.** Configure MLAT (turn off if you already feed MLAT elsewhere) and leave `fr24feed`'s own `:8754` page bound to `127.0.0.1` unless you explicitly want LAN access.
+4. **Pin the receiver to ADS-B (1090 MHz)** for continuous 24/7 feeding and MLAT eligibility (with one RTL-SDR, patrol mode visits ADS-B only briefly per cycle).
+5. **Confirm live status** directly in Linsder (radar code `T-…`, receiver link, tracked aircraft, MLAT health) and in your Flightradar24 feed stats page.
+
+Prefer running `fr24feed` on another Raspberry Pi or Docker host? Enable **LAN Beast TCP & AVR TCP** in the same panel to stream Beast (`30005`) and AVR raw (`30002`) packets from `readsb` with copyable `fr24feed.ini` and `docker-compose.yml` snippets.
+
 ## Safety and privacy
 
 - There is no built-in password. Each station makes its own at the first start.
 - Visitors see nothing until you allow a read-only view in the settings.
-- The station contacts the internet only for optional time, satellite orbits and space weather. All fax, text bulletins, GRIB archive files, and HF digital reception reports work strictly offline over RF (grid-down ready). Nothing you receive is sent anywhere, and there is no usage tracking.
+- The station contacts the internet only for optional time, satellite orbits and space weather. All fax, text bulletins, GRIB archive files, and HF digital reception reports work strictly offline over RF (grid-down ready). Nothing you receive is sent anywhere unless you explicitly opt in to Flightradar24 sharing, and there is no usage tracking.
 - The web page uses plain HTTP, so keep it inside your own network. For access from outside, use a tunnel or a VPN instead of opening a port.
 - Rules about listening to radio signals and passing on what you hear differ between countries. Check yours.
 

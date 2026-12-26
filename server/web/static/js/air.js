@@ -3,6 +3,7 @@ import { S, h, fill, add, on, api, head, panel, chips, stat, tag, empty, hms, hm
 import { GeoMap, drawStation } from "./map.js";
 import { rangeChart, lineChart, barChart } from "./charts.js";
 import { where } from "./live.js";
+import { createFR24Summary, refreshFR24 } from "./fr24.js";
 
 const SQUAWK = { 7500: "Unlawful interference", 7600: "Radio failure", 7700: "Emergency" };
 const CAT = { A1: "Light aircraft", A2: "Small aircraft", A3: "Large aircraft", A4: "High-vortex large", A5: "Heavy aircraft", A6: "High performance", A7: "Helicopter", B1: "Glider", B2: "Balloon", B4: "Ultralight", B6: "Drone", C1: "Emergency vehicle", C2: "Service vehicle" };
@@ -127,9 +128,9 @@ export const aircraft = {
     const box = (text, val, set) => h("label", { class: "toggle-chip" }, h("input", { type: "checkbox", checked: val, onchange: (e) => { set(e.target.checked); map.redraw(); } }), text);
     add(root, [head("Aircraft", null, info, box("Trails", trails, (v) => { trails = v; }), box("Names", labels, (v) => { labels = v; }), box("Range", outline, (v) => { outline = v; }), h("a", { class: "btn btn-small", href: "/api/export/aircraft.csv" }, "Download today")),
       h("div", { class: "map-side" }, h("div", { class: "panel map-panel tall" }, map.node), h("div", null, panel("Selected", null, side), h("div", { class: "table-wrap scroll-tall" }, body))),
-      panel("Reception range", chips(() => [[1, "Today"], [7, "7 days"], [30, "30 days"]], () => days, (v) => { days = v; loadRange(); }, "Period"), range), panel("Heard today", null, seen)]);
+      panel("Reception range", chips(() => [[1, "Today"], [7, "7 days"], [30, "30 days"]], () => days, (v) => { days = v; loadRange(); }, "Period"), range), createFR24Summary(), panel("Heard today", null, seen)]);
   },
-  show() { drawList(); loadDetail(true); loadRange(); },
+  show() { drawList(); loadDetail(true); loadRange(); refreshFR24(); },
   tick(n) { if (n % 5 === 0) loadDetail(); if (n % 60 === 0) loadRange(); }
 };
 const warned = new Set();

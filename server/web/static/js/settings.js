@@ -1,5 +1,6 @@
 // Receiver control and every setting.
 import { S, $, h, fill, add, on, emit, api, post, head, panel, action, tag, busy, modeName, MODES, toast, ask, span, now, num, toGrid, fromGrid, stamp, link } from "./core.js";
+import { createFR24Settings, refreshFR24 } from "./fr24.js";
 
 let gate, wrap, modes, form, logs, tun, pw, about;
 const PATROL = ["ft8", "js8", "sat_aprs", "aprs", "acars", "adsb"];
@@ -131,7 +132,7 @@ function gateState() {
   if (!gate) return;
   drawVersion();
   gate.hidden = S.authed; wrap.hidden = !S.authed;
-  if (S.authed && S.view === "settings") { drawModes(); drawTunnel(); loadForm().catch((e) => toast(e.message, true)); loadLogs().catch(() => { }); }
+  if (S.authed && S.view === "settings") { drawModes(); drawTunnel(); refreshFR24(); loadForm().catch((e) => toast(e.message, true)); loadLogs().catch(() => { }); }
 }
 export const settings = {
   id: "settings", label: "Settings",
@@ -140,7 +141,7 @@ export const settings = {
     pw = h("form", { class: "panel form-grid", id: "password-panel", onsubmit: async (e) => { e.preventDefault(); const f = pw.elements; try { await post("/api/password", { current: f.current.value, new: f.fresh.value, ssh: f.ssh.checked }); pw.reset(); S.defaultPw = false; emit("auth"); toast("Password changed. Other devices have to sign in again."); } catch (x) { toast(x.message, true); } } },
       h("h2", { class: "full" }, "Password"), F("current", "Current password", h("input", { type: "password", required: true, autocomplete: "current-password" })), F("fresh", "New password, at least 8 characters", h("input", { type: "password", required: true, minlength: 8, autocomplete: "new-password" })), check("ssh", "Change the SSH and console password to the same one"), h("div", { class: "form-actions" }, h("button", { type: "submit", class: "btn btn-primary" }, "Change password")));
     gate = h("div", { class: "empty-state" }, h("p", null, "Sign in to control the receiver and change settings."), h("button", { type: "button", class: "btn btn-primary", onclick: () => emit("signin") }, "Sign in"));
-    wrap = h("div", null, panel("Mode", null, modes), buildForm(), pw, panel("Receiver log", action("Refresh", "Loading…", loadLogs), logs));
+    wrap = h("div", null, panel("Mode", null, modes), buildForm(), createFR24Settings(), pw, panel("Receiver log", action("Refresh", "Loading…", loadLogs), logs));
     about = h("span"); drawVersion();
     add(root, [head("Settings", about), gate, wrap]);
   },

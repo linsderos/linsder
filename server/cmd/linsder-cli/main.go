@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -409,6 +411,188 @@ func (c *client) showLogs() error {
 	return nil
 }
 
+type fr24Status struct {
+	Supported      bool   `json:"supported"`
+	UnsupportedWhy string `json:"unsupported_why"`
+	Arch           string `json:"arch"`
+	Installed      bool   `json:"installed"`
+	Installing     bool   `json:"installing"`
+	InstallError   string `json:"install_error"`
+	Version        string `json:"version"`
+	BinaryPath     string `json:"binary_path"`
+	ConfigPath     string `json:"config_path"`
+	Enabled        bool   `json:"enabled"`
+	Configured     bool   `json:"configured"`
+	MLAT           bool   `json:"mlat"`
+	BeastLAN       bool   `json:"beast_lan"`
+	BeastPort      int    `json:"beast_port"`
+	AVRPort        int    `json:"avr_port"`
+	Running        bool   `json:"running"`
+	Connected      bool   `json:"connected"`
+	FeedStatus     string `json:"feed_status"`
+	RadarCode      string `json:"radar_code"`
+	RxConnected    bool   `json:"rx_connected"`
+	TrackedAC      int    `json:"tracked_ac"`
+	MLATOk         bool   `json:"mlat_ok"`
+	MLATSeen       int    `json:"mlat_seen"`
+	Error          string `json:"error"`
+	RadioMode      string `json:"radio_mode"`
+	ADSBActive     bool   `json:"adsb_active"`
+	LocalIP        string `json:"local_ip"`
+	ShareURL       string `json:"share_url"`
+	DemoMode       bool   `json:"demo_mode"`
+}
+
+func (c *client) showFR24() error {
+	var s fr24Status
+	if err := c.req("GET", "/api/fr24", nil, &s); err != nil {
+		return err
+	}
+	fmt.Println(c.col(cBold+cAmber, "FLIGHTRADAR24 DATA SHARING"))
+	mark := func(ok bool) string {
+		if ok {
+			return c.col(cGreen, "yes")
+		}
+		return c.col(cDim, "no")
+	}
+	fmt.Printf("  Supported:  %s (%s)\n", mark(s.Supported), s.Arch)
+	fmt.Printf("  Installed:  %s %s\n", mark(s.Installed), s.Version)
+	fmt.Printf("  Key saved:  %s\n", mark(s.Configured))
+	fmt.Printf("  Enabled:    %s   MLAT: %s\n", mark(s.Enabled), mark(s.MLAT))
+	fmt.Printf("  Feed link:  %s", s.FeedStatus)
+	if s.RadarCode != "" {
+		fmt.Printf(" (%s)", s.RadarCode)
+	}
+	fmt.Println()
+	if s.Running {
+		fmt.Printf("  Receiver:   %s   Tracked aircraft: %d\n", mark(s.RxConnected), s.TrackedAC)
+		if s.MLATOk {
+			fmt.Printf("  MLAT:       %s (%d aircraft seen)\n", c.col(cGreen, "ok"), s.MLATSeen)
+		}
+	}
+	if !s.ADSBActive && (s.Enabled || s.BeastLAN) {
+		fmt.Println(c.col(cAmber, "  Note: receiver is on '"+s.RadioMode+"'. Pin mode to 'adsb' for 24/7 sharing."))
+	}
+	if s.BeastLAN {
+		fmt.Printf("  LAN feed:   Beast %s:%d, AVR %s:%d\n", s.LocalIP, s.BeastPort, s.LocalIP, s.AVRPort)
+	}
+	if s.Error != "" {
+		fmt.Println(c.col(cRed, "  Error:      "+s.Error))
+	}
+	if s.InstallError != "" {
+		fmt.Println(c.col(cRed, "  Install:    "+s.InstallError))
+	}
+	fmt.Println()
+	fmt.Println(c.col(cDim, "  Steps: 1) Account: "+s.ShareURL))
+	fmt.Println(c.col(cDim, "         2) Install: linsder-cli fr24 install"))
+	fmt.Println(c.col(cDim, "         3) Signup:  linsder-cli fr24 signup   (or paste key in Web Settings)"))
+	fmt.Println(c.col(cDim, "         4) Enable:  linsder-cli fr24 enable && linsder-cli mode adsb"))
+	return nil
+}
+
+func (c *client) fr24Install() error {
+	var s fr24Status
+	if err := c.req("POST", "/api/fr24/install", map[string]any{}, &s); err != nil {
+		return err
+	}
+	fmt.Println("Downloading official fr24feed from repo-feed.flightradar24.com…")
+	for i := 0; i < 90; i++ {
+		time.Sleep(time.Second)
+		if err := c.req("GET", "/api/fr24", nil, &s); err != nil {
+			return err
+		}
+		if !s.Installing {
+			if s.InstallError != "" {
+				return fmt.Errorf("%s", s.InstallError)
+			}
+			if s.Installed {
+				fmt.Println(c.col(cGreen, "Installed official fr24feed "+s.Version+"."))
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("installation is still running; check 'linsder-cli fr24 status'")
+}
+
+func (c *client) fr24Signup() error {
+	var s fr24Status
+	if err := c.req("GET", "/api/fr24", nil, &s); err != nil {
+		return err
+	}
+	if s.DemoMode {
+		return fmt.Errorf("demo mode does not run fr24feed signup")
+	}
+	if !s.Installed {
+		if err := c.fr24Install(); err != nil {
+			return err
+		}
+		if err := c.req("GET", "/api/fr24", nil, &s); err != nil {
+			return err
+		}
+	}
+	if s.BeastPort == 0 {
+		s.BeastPort = 30005
+	}
+	if err := os.MkdirAll(filepath.Dir(s.ConfigPath), 0o700); err != nil {
+		return err
+	}
+	fmt.Println(c.col(cBold+cAmber, "\nFlightradar24 official signup wizard"))
+	fmt.Println("Use these answers when fr24feed asks about your receiver:")
+	fmt.Printf("  • Receiver selection: %s (ModeS Beast TCP)\n", c.col(cBold, "4"))
+	fmt.Printf("  • Host / IP:          %s\n", c.col(cBold, fmt.Sprintf("127.0.0.1:%d", s.BeastPort)))
+	fmt.Println("  • RAW / BS streams:   no (Linsder handles decoding)")
+	fmt.Println("  • MLAT:               yes (unless feeding MLAT elsewhere)")
+	fmt.Println()
+	cmd := exec.Command(s.BinaryPath, "--signup", "--adsb", "--config-file="+s.ConfigPath)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("fr24feed signup ended: %w", err)
+	}
+	if err := c.req("POST", "/api/fr24/import-key", map[string]any{}, &s); err != nil {
+		return fmt.Errorf("could not import sharing key into Linsder: %w", err)
+	}
+	fmt.Println(c.col(cGreen, "\nSharing key imported into Linsder."))
+	fmt.Println("Next: run 'linsder-cli fr24 enable && linsder-cli mode adsb' (or enable in Web Settings).")
+	return nil
+}
+
+func (c *client) fr24Command(args []string) error {
+	sub := "status"
+	if len(args) > 0 {
+		sub = strings.ToLower(args[0])
+	}
+	switch sub {
+	case "status":
+		return c.showFR24()
+	case "install":
+		return c.fr24Install()
+	case "signup":
+		return c.fr24Signup()
+	case "enable":
+		if err := c.req("PUT", "/api/config", map[string]any{"fr24": map[string]any{"enabled": true}}, nil); err != nil {
+			return err
+		}
+		fmt.Println(c.col(cGreen, "Flightradar24 sharing enabled."))
+		return nil
+	case "disable":
+		if err := c.req("PUT", "/api/config", map[string]any{"fr24": map[string]any{"enabled": false}}, nil); err != nil {
+			return err
+		}
+		fmt.Println(c.col(cGreen, "Flightradar24 sharing disabled."))
+		return nil
+	case "uninstall":
+		if err := c.req("POST", "/api/fr24/uninstall", map[string]any{}, nil); err != nil {
+			return err
+		}
+		fmt.Println(c.col(cGreen, "Official fr24feed uninstalled."))
+		return nil
+	default:
+		return fmt.Errorf("usage: linsder-cli fr24 [status|install|signup|enable|disable|uninstall]")
+	}
+}
+
 func (c *client) setModeMenu() error {
 	modes := []string{"auto", "adsb", "acars", "aprs", "sat_aprs", "ft8", "js8", "idle"}
 	fmt.Println(c.col(cBold, "\nSelect receiver mode:"))
@@ -483,6 +667,7 @@ func (c *client) menu() {
 		fmt.Println("  7) Switch receiver mode")
 		fmt.Println("  8) Stop active capture / pass")
 		fmt.Println("  9) View receiver logs")
+		fmt.Println("  f) Flightradar24 data sharing")
 		fmt.Println("  l) Sign in (admin)")
 		fmt.Println("  q) Quit")
 		fmt.Println(c.col(cBold+cBlue, "────────────────────────────────────────────────────────────"))
@@ -534,6 +719,22 @@ func (c *client) menu() {
 			fmt.Println(c.col(cGreen, "Stop signal sent."))
 		case "9":
 			err = c.showLogs()
+		case "f":
+			err = c.showFR24()
+			if err == nil {
+				fmt.Println("\n  Actions: [i] Install  [s] Official signup  [e] Enable  [d] Disable  [Enter] Back")
+				act := strings.ToLower(c.prompt("  Action: "))
+				switch act {
+				case "i":
+					err = c.fr24Install()
+				case "s":
+					err = c.fr24Signup()
+				case "e":
+					err = c.fr24Command([]string{"enable"})
+				case "d":
+					err = c.fr24Command([]string{"disable"})
+				}
+			}
 		case "l":
 			pw := c.prompt("Admin password: ")
 			var out map[string]any
@@ -596,6 +797,8 @@ func main() {
 		err = c.showBulletins()
 	case "logs":
 		err = c.showLogs()
+	case "fr24":
+		err = c.fr24Command(args[1:])
 	case "mode":
 		if len(args) < 2 {
 			err = fmt.Errorf("usage: linsder-cli mode <auto|adsb|acars|aprs|sat_aprs|ft8|js8|idle>")
@@ -603,7 +806,7 @@ func main() {
 			err = c.req("POST", "/api/mode", map[string]string{"mode": args[1]}, nil)
 		}
 	default:
-		fmt.Println("Commands: status | sat | activity | radiofax | bulletins | logs | mode <id>  (no args = interactive menu)")
+		fmt.Println("Commands: status | sat | activity | radiofax | bulletins | logs | fr24 [status|install|signup|enable|disable|uninstall] | mode <id>  (no args = interactive menu)")
 		os.Exit(2)
 	}
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 	"github.com/linsderos/linsder/server/internal/bulletins"
 	"github.com/linsderos/linsder/server/internal/clock"
 	"github.com/linsderos/linsder/server/internal/config"
+	"github.com/linsderos/linsder/server/internal/fr24"
 	"github.com/linsderos/linsder/server/internal/grib"
 	"github.com/linsderos/linsder/server/internal/power"
 	"github.com/linsderos/linsder/server/internal/prop"
@@ -63,9 +64,10 @@ func newRig(t *testing.T) *rig {
 	gb := grib.New(cfg, st, dir, true, nil)
 	grib.RegisterPacket(orch)
 	pr := prop.New(cfg, st)
+	fr := fr24.New(cfg, orch.Log, dir, dir, true, func() string { return orch.Status().Mode }, func() (string, bool) { return "192.0.2.20", true }, nil)
 	a := auth.NewService(cfg)
 	s := NewServer(cfg, st, a, orch, sv, tunnel.New(cfg, orch.Log, "80"), Extras{
-		Clock: clk, Weather: spacewx.New(dir, func(string) {}), Power: pw, Radiofax: fax, Bulletins: bul, Grib: gb, Prop: pr,
+		Clock: clk, Weather: spacewx.New(dir, func(string) {}), Power: pw, Radiofax: fax, Bulletins: bul, Grib: gb, Prop: pr, FR24: fr,
 	}, dir, "", true)
 	return &rig{h: s.Handler(), cfg: cfg, st: st, tok: a.IssueToken(3600e9)}
 }
@@ -96,7 +98,7 @@ func TestLocked(t *testing.T) {
 		"/api/export/bulletins.csv", "/api/export/bulletins.txt", "/api/grib", "/api/grib/a/download", "/api/prop",
 		"/api/signals", "/api/aircraft", "/api/passes", "/api/passes/active", "/api/stats", "/api/events", "/media/sat/a/b.png", "/api/time", "/api/clock",
 		"/api/satellites", "/api/satellites/live", "/api/satellites/25544/track", "/api/passes/x/path", "/api/sky", "/api/spaceweather", "/api/air",
-		"/api/acars", "/api/range", "/api/export/signals.csv", "/api/export/aircraft.csv", "/api/config", "/api/logs", "/api/power"}
+		"/api/acars", "/api/range", "/api/export/signals.csv", "/api/export/aircraft.csv", "/api/config", "/api/logs", "/api/power", "/api/fr24"}
 	for _, p := range reads {
 		if c, _ := r.do("GET", p, "", false, nil); c != 401 {
 			t.Errorf("GET %s answered %d without a password", p, c)
@@ -105,6 +107,7 @@ func TestLocked(t *testing.T) {
 	writes := []string{"/api/clock/check", "/api/clock/listen", "/api/clock/stop", "/api/tle/check", "/api/passes/active/stop",
 		"/api/radiofax/capture", "/api/radiofax/stop", "/api/radiofax/x/reprocess", "/api/bulletins/listen", "/api/bulletins/stop",
 		"/api/grib/upload", "/api/hfpacket/listen", "/api/hfpacket/stop", "/api/prop/refresh",
+		"/api/fr24/install", "/api/fr24/uninstall", "/api/fr24/import-key", "/api/fr24/restart",
 		"/api/spaceweather/refresh", "/api/mode", "/api/password", "/api/tunnel/restart", "/api/system/reboot", "/api/system/shutdown", "/api/power/plan", "/api/power/cancel"}
 	_ = r.cfg.Update(func(c *config.Config) { c.Security.PublicShowcase = true })
 	for _, p := range writes {
@@ -258,5 +261,42 @@ func TestHFAndActivity(t *testing.T) {
 	}
 	if c := r.cfg.Get(); c.Radiofax.AutoCapture || c.Radiofax.SaveWAV || c.Radiofax.MaxStorageMB != 300 || c.Prop.Enabled {
 		t.Errorf("HF config did not persist: %+v %+v", c.Radiofax, c.Prop)
+	}
+}
+
+func TestFR24EndpointsAndMasking(t *testing.T) {
+	r := newRig(t)
+	if c, b := r.do("GET", "/api/fr24", "", false, nil); c != 200 || !strings.Contains(b, `"configured":false`) {
+		t.Fatalf("GET /api/fr24 answered %d: %s", c, b)
+	}
+	for _, bad := range []string{
+		`{"fr24":{"key":"short"}}`,
+		`{"fr24":{"key":"0123456789ab\"cd"}}`,
+		`{"fr24":{"beast_port":80}}`,
+		`{"fr24":{"beast_port":30005,"avr_port":30005}}`,
+	} {
+		if c, _ := r.do("PUT", "/api/config", bad, true, nil); c != 400 {
+			t.Errorf("PUT /api/config %s answered %d, want 400", bad, c)
+		}
+	}
+	if c, b := r.do("PUT", "/api/config", `{"fr24":{"enabled":true,"key":"0123456789abcdef","mlat":true,"beast_lan":true,"beast_port":30005,"avr_port":30002}}`, true, nil); c != 200 {
+		t.Fatalf("valid FR24 config failed: %d %s", c, b)
+	} else if strings.Contains(b, "0123456789abcdef") || !strings.Contains(b, `"key":"configured"`) {
+		t.Errorf("PUT /api/config leaked fr24 key: %s", b)
+	}
+	if _, b := r.do("GET", "/api/config", "", true, nil); strings.Contains(b, "0123456789abcdef") || !strings.Contains(b, `"key":"configured"`) {
+		t.Errorf("GET /api/config leaked fr24 key: %s", b)
+	}
+	if _, b := r.do("GET", "/api/fr24", "", false, nil); strings.Contains(b, "0123456789abcdef") || !strings.Contains(b, `"configured":true`) {
+		t.Errorf("GET /api/fr24 leaked fr24 key: %s", b)
+	}
+	if c, _ := r.do("POST", "/api/fr24/install", "{}", true, nil); c != 202 {
+		t.Errorf("POST /api/fr24/install answered %d, want 202", c)
+	}
+	if c, _ := r.do("POST", "/api/fr24/restart", "{}", true, nil); c != 200 {
+		t.Errorf("POST /api/fr24/restart answered %d, want 200", c)
+	}
+	if c, b := r.do("POST", "/api/fr24/uninstall", "{}", true, nil); c != 200 || !strings.Contains(b, `"enabled":false`) {
+		t.Errorf("POST /api/fr24/uninstall answered %d: %s", c, b)
 	}
 }

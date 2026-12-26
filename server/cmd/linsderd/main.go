@@ -20,6 +20,7 @@ import (
 	"github.com/linsderos/linsder/server/internal/clock"
 	"github.com/linsderos/linsder/server/internal/config"
 	"github.com/linsderos/linsder/server/internal/demo"
+	"github.com/linsderos/linsder/server/internal/fr24"
 	"github.com/linsderos/linsder/server/internal/grib"
 	"github.com/linsderos/linsder/server/internal/power"
 	"github.com/linsderos/linsder/server/internal/prop"
@@ -112,6 +113,16 @@ func main() {
 	})
 	radiofax.Register(orch, faxSvc)
 	var apiSrv *api.Server
+	fr24Mgr := fr24.New(cfg, orch.Log, *dataDir, tmpDir, *demoMode,
+		func() string { return orch.Status().Mode },
+		func() (string, bool) {
+			if apiSrv == nil {
+				return "", true
+			}
+			return apiSrv.HostInfo()
+		},
+		func(s fr24.Status) { st.Broadcast(store.SSEMessage{Type: "fr24", Data: s}) },
+	)
 	pow := power.New(*dataDir, *demoMode, power.Deps{
 		Config:  func() config.PowerConfig { return cfg.Get().Power },
 		Zone:    func() *time.Location { return stationZone(cfg.Get().Time.Zone) },
@@ -125,7 +136,7 @@ func main() {
 		Log:     orch.Log.Add,
 	})
 	apiSrv = api.NewServer(cfg, st, authSvc, orch, satSvc, tun, api.Extras{
-		Clock: clk, Weather: wx, Power: pow, Radiofax: faxSvc, Bulletins: bulSvc, Grib: gribSvc, Prop: propSvc,
+		Clock: clk, Weather: wx, Power: pow, Radiofax: faxSvc, Bulletins: bulSvc, Grib: gribSvc, Prop: propSvc, FR24: fr24Mgr,
 	}, *dataDir, *webDir, *demoMode)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -136,6 +147,7 @@ func main() {
 	go satSvc.TrackSatAPRS(ctx)
 	go clk.Run(ctx)
 	go faxSvc.Run(ctx)
+	go fr24Mgr.Run(ctx)
 	powerDone := make(chan struct{})
 	go func() { pow.Run(ctx); close(powerDone) }()
 	if !*demoMode {

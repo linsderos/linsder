@@ -119,6 +119,7 @@ function connect() {
   hear("bulletin", (d) => emit("bulletin", d));
   hear("prop", () => emit("prop"));
   hear("satlive", (d) => emit("satlive", d));
+  hear("fr24", (d) => emit("fr24", d));
   es.onerror = () => {
     es.close();
     source = null;

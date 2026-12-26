@@ -16,6 +16,7 @@ import (
 	"github.com/linsderos/linsder/server/internal/clock"
 	"github.com/linsderos/linsder/server/internal/config"
 	"github.com/linsderos/linsder/server/internal/decoders"
+	"github.com/linsderos/linsder/server/internal/fr24"
 	"github.com/linsderos/linsder/server/internal/grib"
 	"github.com/linsderos/linsder/server/internal/power"
 	"github.com/linsderos/linsder/server/internal/prop"
@@ -25,7 +26,7 @@ import (
 	"github.com/linsderos/linsder/server/internal/store"
 )
 
-// Extras are the services behind the sky, clock, space weather, HF data and power pages.
+// Extras are the services behind the sky, clock, space weather, HF data, power and Flightradar24 pages.
 type Extras struct {
 	Clock     *clock.Service
 	Weather   *spacewx.Service
@@ -34,6 +35,7 @@ type Extras struct {
 	Bulletins *bulletins.Service
 	Grib      *grib.Service
 	Prop      *prop.Service
+	FR24      *fr24.Manager
 }
 
 func (s *Server) extraRoutes(mux *http.ServeMux) {
@@ -64,6 +66,7 @@ func (s *Server) extraRoutes(mux *http.ServeMux) {
 	read("GET /api/export/aircraft.csv", s.handleExportAircraft)
 	s.powerRoutes(read, admin)
 	s.hfRoutes(mux, read, admin)
+	s.fr24Routes(read, admin)
 }
 
 func fail(w http.ResponseWriter, code int, err error) {

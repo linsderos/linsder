@@ -1099,3 +1099,27 @@ h3 { font-size: 0.95rem; font-weight: 600; color: var(--muted); margin: 10px 0 4
 .modal input[type="checkbox"] { width: auto; margin: 0; flex: none; }
 .modal select { width: 100%; margin-top: 4px; }
 .modal .check-item { justify-content: flex-start; }
+
+/* Flightradar24 data sharing */
+.fr24-summary-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.fr24-summary-row .push { margin-left: auto; align-items: center; }
+.fr24-steps { display: grid; gap: 12px; margin-top: 14px; }
+.fr24-step { border: 1px solid var(--rule); border-radius: 8px; background: rgba(16, 24, 38, 0.55); padding: 12px 14px; }
+.fr24-step-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 8px; }
+.fr24-step-head .push { margin-left: auto; }
+.fr24-step-num { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 999px; background: var(--amber); color: #101826; font-weight: 700; font-size: 0.88rem; flex: none; }
+.fr24-step-body p { margin: 4px 0 8px; max-width: 78ch; }
+.fr24-alert { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 10px 0; padding: 10px 12px; border: 1px solid var(--amber); border-radius: 8px; background: rgba(255, 180, 76, 0.08); }
+.fr24-lan { border-top: 1px solid var(--rule); padding-top: 12px; }
+.fr24-lan > summary { font-weight: 600; cursor: pointer; margin-bottom: 8px; }
+.code-copy { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; background: var(--bg); border: 1px solid var(--rule); border-radius: 6px; padding: 7px 10px; margin-top: 6px; }
+.code-copy code { font: 0.88rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.code-block-wrap { position: relative; margin-top: 6px; }
+.code-block-wrap .btn { position: absolute; top: 8px; right: 8px; }
+.code-block { margin: 0; padding: 10px 72px 10px 12px; background: var(--bg); border: 1px solid var(--rule); border-radius: 6px; font: 0.84rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-x: auto; white-space: pre; }
+.notice-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+@media (max-width: 760px) {
+  .fr24-summary-row .push, .fr24-step-head .push { margin-left: 0; }
+  .code-block { padding-right: 12px; }
+  .code-block-wrap .btn { position: static; margin-top: 6px; }
+}

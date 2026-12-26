@@ -78,7 +78,7 @@ var (
 )
 
 var trackedProcs = map[string]bool{
-	"linsderd": true, "rtl_fm": true, "rtl_sdr": true, "readsb": true,
+	"linsderd": true, "rtl_fm": true, "rtl_sdr": true, "readsb": true, "fr24feed": true,
 	"acarsdec": true, "direwolf": true, "satdump": true, "decode_ft8": true,
 	"js8decode": true, "wefaxdecode": true, "navtexdecode": true,
 	"rttydecode": true, "cwdecode": true, "cloudflared": true,
@@ -404,6 +404,7 @@ func FolderSizes(dataDir string, force bool) []FolderUsage {
 		{"tle", "Satellite orbits"},
 		{"feeds", "Space weather & prop"},
 		{"config", "Settings"},
+		{"fr24", "Flightradar24 feeder"},
 	}
 	seen := map[string]bool{}
 	var out []FolderUsage

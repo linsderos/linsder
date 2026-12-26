@@ -128,6 +128,18 @@ type PropConfig struct {
 	UploadEnabled bool     `json:"upload_enabled"` // always off (no external uploads)
 }
 
+// FR24Config controls optional, opt-in ADS-B data sharing with Flightradar24.
+// Off by default; nothing leaves the station until installed and enabled.
+type FR24Config struct {
+	Enabled    bool   `json:"enabled"`      // run official fr24feed locally
+	Key        string `json:"key,omitempty"` // Flightradar24 sharing key (masked in PublicCopy)
+	MLAT       bool   `json:"mlat"`         // participate in FR24 MLAT (disable if feeding MLAT elsewhere)
+	BeastPort  int    `json:"beast_port"`   // readsb Beast TCP output port (default 30005)
+	BeastLAN   bool   `json:"beast_lan"`    // expose Beast & AVR TCP on LAN for external feeders
+	AVRPort    int    `json:"avr_port"`     // readsb AVR raw output port when BeastLAN is on (default 30002)
+	AllowWebUI bool   `json:"allow_web_ui"` // bind fr24feed's own :8754 page to 0.0.0.0 instead of 127.0.0.1
+}
+
 type Config struct {
 	Station   StationConfig   `json:"station"`
 	SDR       SDRConfig       `json:"sdr"`
@@ -141,6 +153,7 @@ type Config struct {
 	Bulletins BulletinsConfig `json:"bulletins"`
 	Grib      GribConfig      `json:"grib"`
 	Prop      PropConfig      `json:"prop"`
+	FR24      FR24Config      `json:"fr24"`
 }
 
 type Manager struct {
@@ -220,6 +233,13 @@ func DefaultConfig() Config {
 		Prop: PropConfig{
 			Enabled: false, Sources: []string{},
 			PollMin: 15, UploadEnabled: false,
+		},
+		FR24: FR24Config{
+			Enabled:   false,
+			MLAT:      true,
+			BeastPort: 30005,
+			BeastLAN:  false,
+			AVRPort:   30002,
 		},
 	}
 }
@@ -346,6 +366,12 @@ func NewManager(dataDir string) (*Manager, error) {
 	if m.cfg.Radiofax.DisabledStations == nil {
 		m.cfg.Radiofax.DisabledStations = []string{}
 	}
+	if m.cfg.FR24.BeastPort < 1024 || m.cfg.FR24.BeastPort > 65535 {
+		m.cfg.FR24.BeastPort = 30005
+	}
+	if m.cfg.FR24.AVRPort < 1024 || m.cfg.FR24.AVRPort > 65535 {
+		m.cfg.FR24.AVRPort = 30002
+	}
 
 	if err := m.saveLocked(); err != nil {
 		return nil, err
@@ -368,13 +394,16 @@ func (m *Manager) Get() Config {
 	return c
 }
 
-// PublicCopy strips sensitive fields (password hash, session secret, tunnel token).
+// PublicCopy strips sensitive fields (password hash, session secret, tunnel token, FR24 sharing key).
 func (m *Manager) PublicCopy() Config {
 	c := m.Get()
 	c.Security.PasswordHash = ""
 	c.Security.SessionSecret = ""
 	if c.Tunnel.Token != "" {
 		c.Tunnel.Token = "configured"
+	}
+	if c.FR24.Key != "" {
+		c.FR24.Key = "configured"
 	}
 	return c
 }

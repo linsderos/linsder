@@ -272,6 +272,32 @@ func runADSB(ctx context.Context, e *Env) error {
 		gain = g
 	}
 	args := []string{"--device-type", "rtlsdr", "--gain", gain, "--write-json", dir, "--write-json-every", "1", "--quiet"}
+	if e.Cfg.FR24.Enabled || e.Cfg.FR24.BeastLAN {
+		bind := "127.0.0.1"
+		beastPort := e.Cfg.FR24.BeastPort
+		if beastPort < 1024 || beastPort > 65535 {
+			beastPort = 30005
+		}
+		avrPort := 0
+		if e.Cfg.FR24.BeastLAN {
+			bind = "0.0.0.0"
+			avrPort = e.Cfg.FR24.AVRPort
+			if avrPort < 1024 || avrPort > 65535 {
+				avrPort = 30002
+			}
+		}
+		args = append(args,
+			"--net",
+			"--net-bind-address", bind,
+			"--net-bo-port", strconv.Itoa(beastPort),
+			"--net-ro-port", strconv.Itoa(avrPort),
+			"--net-sbs-port", "0",
+			"--net-ri-port", "0",
+			"--net-bi-port", "0",
+			"--net-sbs-in-port", "0",
+		)
+		e.Log.Add(fmt.Sprintf("readsb Beast TCP on %s:%d (AVR port %d)", bind, beastPort, avrPort))
+	}
 	if st := e.Cfg.Station; st.Located() {
 		args = append(args, "--lat", fmt.Sprintf("%.4f", st.Lat), "--lon", fmt.Sprintf("%.4f", st.Lon))
 	}

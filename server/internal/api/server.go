@@ -25,6 +25,7 @@ import (
 	"github.com/linsderos/linsder/server/internal/auth"
 	"github.com/linsderos/linsder/server/internal/clock"
 	"github.com/linsderos/linsder/server/internal/config"
+	"github.com/linsderos/linsder/server/internal/fr24"
 	"github.com/linsderos/linsder/server/internal/power"
 	"github.com/linsderos/linsder/server/internal/radio"
 	"github.com/linsderos/linsder/server/internal/sats"
@@ -103,6 +104,13 @@ func (s *Server) RefreshSysInfo() sysinfo.Status {
 	s.sysData = st
 	s.sysMu.Unlock()
 	return st
+}
+
+// HostInfo returns the cached LAN IP and persistence flag without perturbing sysinfo rate counters.
+func (s *Server) HostInfo() (string, bool) {
+	s.sysMu.RLock()
+	defer s.sysMu.RUnlock()
+	return s.sysData.LocalIP, s.sysData.DataPersistent
 }
 
 func (s *Server) BuildStatus(authenticated bool) StatusPayload {
@@ -544,6 +552,15 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 			PollMin       *int     `json:"poll_min"`
 			UploadEnabled *bool    `json:"upload_enabled"`
 		} `json:"prop"`
+		FR24 *struct {
+			Enabled    *bool   `json:"enabled"`
+			Key        *string `json:"key"`
+			MLAT       *bool   `json:"mlat"`
+			BeastPort  *int    `json:"beast_port"`
+			BeastLAN   *bool   `json:"beast_lan"`
+			AVRPort    *int    `json:"avr_port"`
+			AllowWebUI *bool   `json:"allow_web_ui"`
+		} `json:"fr24"`
 	}
 	if err := decodeJSON(r, &patch); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
@@ -712,9 +729,42 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if f := patch.FR24; f != nil {
+		cur := s.cfg.Get().FR24
+		bp := cur.BeastPort
+		ap := cur.AVRPort
+		if f.BeastPort != nil {
+			if *f.BeastPort < 1024 || *f.BeastPort > 65535 {
+				bad("Beast TCP port must be between 1024 and 65535")
+				return
+			}
+			bp = *f.BeastPort
+		}
+		if f.AVRPort != nil {
+			if *f.AVRPort < 1024 || *f.AVRPort > 65535 {
+				bad("AVR TCP port must be between 1024 and 65535")
+				return
+			}
+			ap = *f.AVRPort
+		}
+		if bp == ap {
+			bad("Beast TCP port and AVR TCP port must be different")
+			return
+		}
+		if f.Key != nil && *f.Key != "configured" {
+			clean, err := fr24.CleanKey(*f.Key)
+			if err != nil {
+				bad(err.Error())
+				return
+			}
+			f.Key = &clean
+		}
+	}
 
 	sdrChanged := patch.SDR != nil
 	tunnelChanged := patch.Tunnel != nil
+	fr24Changed := patch.FR24 != nil
+	fr24Prev := s.cfg.Get().FR24
 	was := s.cfg.Get().Station
 
 	err := s.cfg.Update(func(c *config.Config) {
@@ -881,6 +931,17 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 				c.Prop.Sources = append([]string{}, p.Sources...)
 			}
 		}
+		if f := patch.FR24; f != nil {
+			set(&c.FR24.Enabled, f.Enabled)
+			set(&c.FR24.MLAT, f.MLAT)
+			set(&c.FR24.BeastPort, f.BeastPort)
+			set(&c.FR24.BeastLAN, f.BeastLAN)
+			set(&c.FR24.AVRPort, f.AVRPort)
+			set(&c.FR24.AllowWebUI, f.AllowWebUI)
+			if f.Key != nil && *f.Key != "configured" {
+				c.FR24.Key = *f.Key
+			}
+		}
 	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -888,6 +949,17 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if is := s.cfg.Get().Station; math.Hypot(is.Lat-was.Lat, is.Lon-was.Lon) > 0.02 {
 		s.st.ForgetRange() // the distances were measured from another place
+	}
+	fr24Now := s.cfg.Get().FR24
+	if fr24Changed && s.x.FR24 != nil {
+		s.x.FR24.Wake()
+		netChanged := fr24Now.Enabled != fr24Prev.Enabled ||
+			fr24Now.BeastLAN != fr24Prev.BeastLAN ||
+			fr24Now.BeastPort != fr24Prev.BeastPort ||
+			fr24Now.AVRPort != fr24Prev.AVRPort
+		if netChanged && !sdrChanged && s.orch.Status().Mode == "adsb" {
+			s.orch.Restart()
+		}
 	}
 	if sdrChanged {
 		s.orch.Restart()

@@ -34,6 +34,7 @@ Each package keeps its own licence. The main ones:
 | [go-satellite](https://github.com/joshuaferrara/go-satellite) | Orbit calculations | Joshua Ferrara | BSD-2-Clause |
 | [Go](https://go.dev), x/crypto, x/image | The station program itself | The Go Authors | BSD-3-Clause |
 | [cloudflared](https://github.com/cloudflare/cloudflared) | Optional remote access | Cloudflare | Apache-2.0 |
+| [fr24feed](https://www.flightradar24.com/share-your-data) | Optional Flightradar24 ADS-B sharing (downloaded on demand on the user's station from `repo-feed.flightradar24.com`, never bundled in Linsder images) | Flightradar24 AB | Flightradar24 binary licence |
 
 ## Data
 
