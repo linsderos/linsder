@@ -2,8 +2,10 @@ package auth
 
 import (
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/http"
@@ -27,12 +29,27 @@ type Service struct {
 	cfg      *config.Manager
 	mu       sync.Mutex
 	attempts map[string]*attemptRecord
+
+	// Many boards have no clock of their own, and old PCs start in 2008 when their battery is
+	// empty. The network then sets the time in one jump, seconds after the start. A session made
+	// before that jump has to outlive it, so its age is measured by the time this program runs.
+	run  string // names this run of the program
+	wall func() time.Time
+	up   func() time.Duration
 }
 
 func NewService(cfg *config.Manager) *Service {
+	id := make([]byte, 8)
+	if _, err := rand.Read(id); err != nil {
+		panic(err) // without random numbers no session would be safe
+	}
+	started := time.Now()
 	return &Service{
 		cfg:      cfg,
 		attempts: make(map[string]*attemptRecord),
+		run:      hex.EncodeToString(id),
+		wall:     time.Now,
+		up:       func() time.Duration { return time.Since(started) }, // not moved by setting the clock
 	}
 }
 
@@ -105,8 +122,7 @@ func (s *Service) VerifyPassword(plain string) bool {
 
 func (s *Service) IssueToken(ttl time.Duration) string {
 	c := s.cfg.Get()
-	exp := time.Now().Add(ttl).Unix()
-	payload := fmt.Sprintf("admin:%d", exp)
+	payload := fmt.Sprintf("admin:%d:%s:%d", s.wall().Add(ttl).Unix(), s.run, int64((s.up() + ttl).Seconds()))
 	sig := s.sign(payload, c.Security.SessionSecret)
 	return base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + sig
 }
@@ -130,14 +146,18 @@ func (s *Service) ValidateToken(tok string) bool {
 		return false
 	}
 	fields := strings.Split(payload, ":")
-	if len(fields) != 2 || fields[0] != "admin" {
+	if (len(fields) != 2 && len(fields) != 4) || fields[0] != "admin" { // two fields up to version 1.1.0
 		return false
+	}
+	if len(fields) == 4 && fields[2] == s.run {
+		until, err := strconv.ParseInt(fields[3], 10, 64)
+		return err == nil && int64(s.up().Seconds()) < until
 	}
 	exp, err := strconv.ParseInt(fields[1], 10, 64)
 	if err != nil {
 		return false
 	}
-	return time.Now().Unix() < exp
+	return s.wall().Unix() < exp
 }
 
 func (s *Service) IsAuthenticated(r *http.Request) bool {

@@ -87,12 +87,14 @@ func (s *Store) follow(list []Aircraft, now time.Time) {
 				continue
 			}
 		}
-		day := s.rangeToday(now)
-		if s.tr.dirty != nil && s.tr.dirty != day { // midnight: close the day before
-			_ = s.saveRange(s.tr.dirty)
+		if now.Year() >= 2026 { // not before the network has set a clock that started in the past
+			day := s.rangeToday(now)
+			if s.tr.dirty != nil && s.tr.dirty != day { // midnight: close the day before
+				_ = s.saveRange(s.tr.dirty)
+			}
+			day.add(a, now)
+			s.tr.dirty = day
 		}
-		day.add(a, now)
-		s.tr.dirty = day
 		if t = append(t, p); len(t) > trailMax {
 			t = t[len(t)-trailMax:]
 		}

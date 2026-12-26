@@ -150,6 +150,11 @@ func TestRangeFiles(t *testing.T) {
 	if s, err = New(dir); err != nil || len(s.tr.days) != 3 || s.tr.days[1].Best != 48 || s.tr.days[2].Best != 59 || s.tr.days[2].Cells[0][8] != 1 {
 		t.Fatalf("after a restart: %v %+v", err, s.tr.days)
 	}
+	early := time.Date(2008, 1, 1, 0, 1, 0, 0, time.UTC) // the clock is not set yet
+	s.follow([]Aircraft{{Hex: "400124", Lat: &lat, Lon: &lon, DistKm: 90, Bearing: 5, AltFt: 30000, SeenAt: early}}, early)
+	if len(s.tr.days) != 3 {
+		t.Errorf("a day in 2008 was made: %d days", len(s.tr.days))
+	}
 	s.rangeToday(noon.AddDate(0, 0, RangeDays))
 	if f, _ := filepath.Glob(filepath.Join(db, "range", "*.json")); len(s.tr.days) != 2 || len(f) != 1 {
 		t.Errorf("%d days and %d files are left", len(s.tr.days), len(f))
